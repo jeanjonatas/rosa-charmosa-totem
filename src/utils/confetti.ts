@@ -1,4 +1,5 @@
-// Golden & rose festive sparkle burst overlay for the reveal moment
+// Festive Rosa Charmosa sparkle + blooming rose mark burst overlay
+import { asset } from '~/utils/asset';
 
 interface Particle {
   x: number;
@@ -11,10 +12,26 @@ interface Particle {
   decay: number;
   rotation: number;
   vr: number;
-  shape: 'star' | 'circle' | 'ribbon';
+  shape: 'star' | 'circle' | 'petal' | 'rose';
 }
 
 const COLORS = ['#C9A961', '#E6D4A7', '#E9A8B8', '#F4D4DC', '#FBF7F4'];
+
+let cachedRoseImg: HTMLImageElement | null = null;
+function getRoseImage(): HTMLImageElement | null {
+  if (typeof window === 'undefined') return null;
+  if (!cachedRoseImg) {
+    const img = new Image();
+    img.src = asset('/logo/tulipa-mark-160.webp');
+    cachedRoseImg = img;
+  }
+  return cachedRoseImg.complete && cachedRoseImg.naturalWidth > 0 ? cachedRoseImg : null;
+}
+
+// Pre-warm rose image on module load
+if (typeof window !== 'undefined') {
+  getRoseImage();
+}
 
 function drawFourPointStar(ctx: CanvasRenderingContext2D, r: number): void {
   ctx.beginPath();
@@ -30,6 +47,15 @@ function drawFourPointStar(ctx: CanvasRenderingContext2D, r: number): void {
   ctx.fill();
 }
 
+function drawRosePetal(ctx: CanvasRenderingContext2D, size: number): void {
+  ctx.beginPath();
+  ctx.moveTo(0, -size);
+  ctx.bezierCurveTo(size * 0.85, -size * 0.4, size * 0.75, size * 0.75, 0, size);
+  ctx.bezierCurveTo(-size * 0.75, size * 0.75, -size * 0.85, -size * 0.4, 0, -size);
+  ctx.closePath();
+  ctx.fill();
+}
+
 export function launchSparkles(canvas: HTMLCanvasElement): () => void {
   const ctx = canvas.getContext('2d');
   if (!ctx) return () => {};
@@ -41,27 +67,29 @@ export function launchSparkles(canvas: HTMLCanvasElement): () => void {
   canvas.height = h * dpr;
   ctx.scale(dpr, dpr);
 
+  const roseImg = getRoseImage();
   const particles: Particle[] = [];
-  const count = 85;
+  const count = 90;
   const originX = w / 2;
-  const originY = h * 0.42;
+  const originY = h * 0.4;
 
   for (let i = 0; i < count; i++) {
     const angle = Math.random() * Math.PI * 2;
-    const speed = 2.5 + Math.random() * 8.5;
-    const shapes: Particle['shape'][] = ['star', 'star', 'circle', 'ribbon'];
+    const speed = 2.4 + Math.random() * 8.2;
+    const isRose = roseImg && i % 7 === 0;
+    const shapes: Particle['shape'][] = ['star', 'petal', 'petal', 'circle'];
     particles.push({
-      x: originX + (Math.random() - 0.5) * w * 0.35,
-      y: originY + (Math.random() - 0.5) * h * 0.25,
+      x: originX + (Math.random() - 0.5) * w * 0.36,
+      y: originY + (Math.random() - 0.5) * h * 0.24,
       vx: Math.cos(angle) * speed,
-      vy: Math.sin(angle) * speed - 2.2,
-      size: 4 + Math.random() * 7.5,
+      vy: Math.sin(angle) * speed - 2.6,
+      size: isRose ? 18 + Math.random() * 14 : 4.5 + Math.random() * 7.5,
       color: COLORS[i % COLORS.length],
-      alpha: 0.95,
-      decay: 0.008 + Math.random() * 0.009,
-      rotation: Math.random() * Math.PI * 2,
-      vr: (Math.random() - 0.5) * 0.14,
-      shape: shapes[i % shapes.length],
+      alpha: 0.96,
+      decay: isRose ? 0.007 + Math.random() * 0.006 : 0.009 + Math.random() * 0.009,
+      rotation: (Math.random() - 0.5) * 0.8,
+      vr: (Math.random() - 0.5) * (isRose ? 0.06 : 0.13),
+      shape: isRose ? 'rose' : shapes[i % shapes.length],
     });
   }
 
@@ -78,8 +106,8 @@ export function launchSparkles(canvas: HTMLCanvasElement): () => void {
       alive++;
       p.x += p.vx;
       p.y += p.vy;
-      p.vx *= 0.985;
-      p.vy = p.vy * 0.985 + 0.12; // gentle champagne drift
+      p.vx *= 0.984;
+      p.vy = p.vy * 0.984 + 0.11;
       p.rotation += p.vr;
       p.alpha = Math.max(0, p.alpha - p.decay);
 
@@ -87,16 +115,23 @@ export function launchSparkles(canvas: HTMLCanvasElement): () => void {
       ctx.globalAlpha = p.alpha;
       ctx.translate(p.x, p.y);
       ctx.rotate(p.rotation);
-      ctx.fillStyle = p.color;
 
-      if (p.shape === 'star') {
-        drawFourPointStar(ctx, p.size);
-      } else if (p.shape === 'circle') {
-        ctx.beginPath();
-        ctx.arc(0, 0, p.size * 0.42, 0, Math.PI * 2);
-        ctx.fill();
+      if (p.shape === 'rose' && roseImg) {
+        const aspect = roseImg.naturalWidth / roseImg.naturalHeight;
+        const rh = p.size * 1.45;
+        const rw = rh * aspect;
+        ctx.drawImage(roseImg, -rw / 2, -rh / 2, rw, rh);
       } else {
-        ctx.fillRect(-p.size * 0.7, -p.size * 0.22, p.size * 1.4, p.size * 0.44);
+        ctx.fillStyle = p.color;
+        if (p.shape === 'star') {
+          drawFourPointStar(ctx, p.size);
+        } else if (p.shape === 'petal') {
+          drawRosePetal(ctx, p.size * 0.9);
+        } else {
+          ctx.beginPath();
+          ctx.arc(0, 0, p.size * 0.42, 0, Math.PI * 2);
+          ctx.fill();
+        }
       }
       ctx.restore();
     }
