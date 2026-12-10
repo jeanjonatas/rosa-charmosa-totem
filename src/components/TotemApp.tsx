@@ -530,13 +530,13 @@ export default function TotemApp() {
             onChange={handleGalleryUpload}
           />
 
-          {/* Discreet top bar — ONLY a subtle store gear icon (no clutter for customers) */}
-          <div class="pointer-events-none absolute inset-x-0 top-0 z-30 flex items-center justify-between px-4 py-3.5">
+          {/* Discreet top bar — concentric with inner frame border */}
+          <div class="pointer-events-none absolute inset-x-0 top-0 z-30 flex items-center justify-between p-6">
             <Show when={stage() !== 'attract'} fallback={<span />}>
               <button
                 type="button"
                 onClick={resetSession}
-                class="pointer-events-auto flex h-11 items-center gap-2 rounded-full border border-[#FBF7F4]/25 bg-[#2A1A1E]/75 px-4 text-xs font-normal tracking-[0.16em] text-[#FBF7F4] uppercase backdrop-blur-md transition active:scale-95"
+                class="pointer-events-auto flex h-11 items-center gap-2 rounded-[14px] border border-[#FBF7F4]/25 bg-[#2A1A1E]/75 px-4 text-xs font-normal tracking-[0.16em] text-[#FBF7F4] uppercase backdrop-blur-md transition active:scale-95"
               >
                 <span>✕</span>
                 <span>Início</span>
@@ -547,10 +547,22 @@ export default function TotemApp() {
               type="button"
               aria-label="Configurações da loja"
               onClick={() => setShowSettings(true)}
-              class="pointer-events-auto flex h-10 w-10 items-center justify-center rounded-full border border-[#FBF7F4]/15 bg-[#2A1A1E]/45 text-sm text-[#FBF7F4]/65 backdrop-blur-md transition hover:text-[#FBF7F4] active:scale-95"
+              class="pointer-events-auto flex h-10 w-10 items-center justify-center rounded-[14px] border border-[#C9A961]/30 bg-[#2A1A1E]/55 text-[#E6D4A7]/80 backdrop-blur-md transition hover:border-[#E6D4A7]/60 hover:text-[#FBF7F4] active:scale-95"
               title="Configurações do totem (equipe da loja)"
             >
-              ⚙
+              <svg
+                class="h-[18px] w-[18px]"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.6"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <circle cx="12" cy="12" r="3" />
+                <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+              </svg>
             </button>
           </div>
 
@@ -574,7 +586,7 @@ export default function TotemApp() {
                   alt=""
                   class="absolute -left-5 top-28 h-32 w-auto -rotate-12 opacity-[0.08]"
                 />
-                <div class="absolute inset-3.5 rounded-2xl border border-[#C9A961]/25" />
+                <div class="absolute inset-4 rounded-[22px] border border-[#C9A961]/25" />
               </div>
 
               {/* Official Brand Lockup */}
@@ -858,7 +870,7 @@ export default function TotemApp() {
                             />
                           </svg>
 
-                          <span class="countdown-num relative z-10 font-serif text-[7.8rem] leading-none font-light text-[#FBF7F4] drop-shadow-[0_10px_28px_rgba(42,26,30,0.85)]">
+                          <span class="countdown-num relative z-10 font-sans text-[6.8rem] leading-none font-light tabular-nums text-[#FBF7F4] drop-shadow-[0_10px_28px_rgba(42,26,30,0.85)]">
                             {num}
                           </span>
                         </div>
@@ -897,7 +909,7 @@ export default function TotemApp() {
               STAGE 4: BIG CAROUSEL REVIEW + 3 BIG FRAME BUTTONS
               ========================================================= */}
           <Show when={stage() === 'review'}>
-            <div class="stage-enter relative flex h-full w-full flex-col justify-between bg-gradient-to-b from-[#3F1A20] via-[#2F1318] to-[#230E12] px-4 pt-15 pb-5">
+            <div class="stage-enter relative flex h-full w-full flex-col justify-between bg-gradient-to-b from-[#3F1A20] via-[#2F1318] to-[#230E12] px-4 pt-20 pb-5">
               {/* Carousel Photo Stage (touch swipe + big ‹ › arrows) */}
               <div
                 class="relative flex min-h-0 flex-1 items-center justify-center py-1"
@@ -1019,7 +1031,7 @@ export default function TotemApp() {
               STAGE 5: DELIVERY — GIANT SCANNABLE QR CODE + BIG BUTTONS
               ========================================================= */}
           <Show when={stage() === 'deliver'}>
-            <div class="stage-enter relative flex h-full w-full flex-col justify-between bg-gradient-to-b from-[#3F1A20] via-[#2C1116] to-[#1D0B0E] px-5 pt-16 pb-5 text-center">
+            <div class="stage-enter relative flex h-full w-full flex-col justify-between bg-gradient-to-b from-[#3F1A20] via-[#2C1116] to-[#1D0B0E] px-5 pt-20 pb-5 text-center">
               <div class="shrink-0">
                 <h2 class="font-serif text-[2rem] leading-tight font-light text-[#FBF7F4]">
                   Ficou <span class="italic text-[#E9A8B8]">deslumbrante</span>, Charmosa!
