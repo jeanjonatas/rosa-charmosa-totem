@@ -1,0 +1,35 @@
+---
+import '@fontsource/cormorant-garamond/400.css';
+import '@fontsource/cormorant-garamond/500.css';
+import '@fontsource/cormorant-garamond/400-italic.css';
+import '@fontsource/cormorant-garamond/500-italic.css';
+import '@fontsource-variable/jost';
+import '~/styles/global.css';
+import TotemApp from '~/components/TotemApp';
+import { asset } from '~/utils/asset';
+---
+
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover"
+    />
+    <meta name="theme-color" content="#3F1A20" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <link rel="icon" type="image/png" sizes="32x32" href={asset('/favicon-32.png')} />
+    <link rel="icon" type="image/png" sizes="512x512" href={asset('/favicon-512.png')} />
+    <link rel="apple-touch-icon" sizes="180x180" href={asset('/apple-touch-icon.png')} />
+    <title>Espelho das Charmosas — Prévia da Festa | Rosa Charmosa</title>
+    <meta
+      name="description"
+      content="Totem interativo Prévia da Festa da Rosa Charmosa — Moda Festa em Goiânia."
+    />
+  </head>
+  <body>
+    <TotemApp client:only="solid-js" />
+  </body>
+</html>

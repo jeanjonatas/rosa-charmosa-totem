@@ -1,0 +1,334 @@
+@import 'tailwindcss';
+
+@theme {
+  /* Rosa Charmosa — paleta oficial da marca */
+  --color-cream: #FBF7F4;
+  --color-cream-warm: #F4EBE3;
+  --color-cream-deep: #EBDDD0;
+  --color-ink: #2A1A1E;
+  --color-ink-soft: #5A4248;
+  --color-gold: #C9A961;
+  --color-gold-deep: #A88845;
+  --color-gold-light: #E6D4A7;
+  --color-rose: #E9A8B8;
+  --color-rose-soft: #F4D4DC;
+  --color-rose-deep: #D17688;
+  --color-burgundy: #5F2A33;
+  --color-burgundy-deep: #3F1A20;
+  --color-burgundy-soft: #8A4552;
+
+  --font-serif: 'Cormorant Garamond', ui-serif, Georgia, serif;
+  --font-sans: 'Jost Variable', 'Jost', ui-sans-serif, system-ui, sans-serif;
+}
+
+@layer base {
+  :root {
+    color-scheme: dark;
+  }
+
+  html,
+  body {
+    margin: 0;
+    padding: 0;
+    height: 100%;
+    width: 100%;
+    overflow: hidden;
+    font-family: var(--font-sans);
+    background: #1d0c10;
+    color: var(--color-cream);
+    -webkit-font-smoothing: antialiased;
+    user-select: none;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  h1,
+  h2,
+  h3 {
+    font-family: var(--font-serif);
+    font-weight: 400;
+  }
+}
+
+/* Totem Stage — edge-to-edge on mobile/vertical screens, centered 9:16 kiosk bezel on landscape desktop */
+.totem-viewport {
+  width: 100vw;
+  height: 100dvh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background:
+    radial-gradient(60% 50% at 20% 10%, rgba(233, 168, 184, 0.14), transparent 65%),
+    radial-gradient(55% 50% at 85% 90%, rgba(201, 169, 97, 0.14), transparent 65%),
+    #18090c;
+  position: relative;
+  overflow: hidden;
+}
+
+.totem-shell {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  background: var(--color-burgundy-deep);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+@media (min-aspect-ratio: 4/5) and (min-width: 720px) {
+  .totem-shell {
+    height: min(95dvh, 1080px);
+    width: auto;
+    aspect-ratio: 9 / 16;
+    border-radius: 28px;
+    box-shadow:
+      0 0 0 1px rgba(201, 169, 97, 0.28),
+      0 24px 80px rgba(0, 0, 0, 0.72),
+      0 0 120px -20px rgba(201, 169, 97, 0.18);
+  }
+}
+
+/* Bokeh festive lights on Standby screen */
+@keyframes bokeh-drift-a {
+  0%, 100% {
+    transform: translate3d(-8%, -6%, 0) scale(1);
+    opacity: 0.45;
+  }
+  50% {
+    transform: translate3d(12%, 10%, 0) scale(1.22);
+    opacity: 0.75;
+  }
+}
+
+@keyframes bokeh-drift-b {
+  0%, 100% {
+    transform: translate3d(10%, 8%, 0) scale(1.1);
+    opacity: 0.38;
+  }
+  50% {
+    transform: translate3d(-12%, -10%, 0) scale(0.92);
+    opacity: 0.68;
+  }
+}
+
+@keyframes bokeh-drift-c {
+  0%, 100% {
+    transform: translate3d(0, 12%, 0) scale(0.95);
+    opacity: 0.32;
+  }
+  50% {
+    transform: translate3d(-6%, -12%, 0) scale(1.18);
+    opacity: 0.62;
+  }
+}
+
+.bokeh-orb-a {
+  animation: bokeh-drift-a 11s ease-in-out infinite;
+}
+.bokeh-orb-b {
+  animation: bokeh-drift-b 14s ease-in-out infinite;
+}
+.bokeh-orb-c {
+  animation: bokeh-drift-c 9s ease-in-out infinite;
+}
+
+/* Shimmer sweep */
+@keyframes shimmer-sweep {
+  0% {
+    transform: translateX(-140%) skewX(-18deg);
+  }
+  45%, 100% {
+    transform: translateX(240%) skewX(-18deg);
+  }
+}
+
+.shimmer-bar {
+  position: relative;
+  overflow: hidden;
+}
+.shimmer-bar::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  width: 45%;
+  background: linear-gradient(90deg, transparent, rgba(255, 248, 232, 0.36), transparent);
+  animation: shimmer-sweep 3.8s ease-in-out infinite;
+  pointer-events: none;
+}
+
+/* Pulsing champagne button */
+@keyframes gold-pulse {
+  0%, 100% {
+    box-shadow:
+      0 0 0 0 rgba(201, 169, 97, 0.45),
+      0 14px 36px -8px rgba(201, 169, 97, 0.45);
+  }
+  50% {
+    box-shadow:
+      0 0 0 14px rgba(201, 169, 97, 0),
+      0 18px 42px -6px rgba(233, 168, 184, 0.55);
+  }
+}
+
+.cta-glow {
+  animation: gold-pulse 2.6s ease-in-out infinite;
+}
+
+/* Stage entrance */
+@keyframes stage-in {
+  from {
+    opacity: 0;
+    transform: scale(0.975);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.stage-enter {
+  animation: stage-in 380ms cubic-bezier(0.2, 0.9, 0.3, 1) forwards;
+}
+
+/* Vibrant 3-2-1 countdown pop */
+@keyframes countdown-pop {
+  0% {
+    opacity: 0;
+    transform: scale(0.42) rotate(-6deg);
+    filter: blur(8px);
+  }
+  38% {
+    opacity: 1;
+    transform: scale(1.12) rotate(0deg);
+    filter: blur(0);
+  }
+  70% {
+    opacity: 1;
+    transform: scale(0.98);
+  }
+  100% {
+    opacity: 0.92;
+    transform: scale(1);
+  }
+}
+
+.countdown-num {
+  animation: countdown-pop 860ms cubic-bezier(0.18, 0.96, 0.32, 1.08) forwards;
+}
+
+@keyframes ring-countdown {
+  from {
+    stroke-dashoffset: 0;
+  }
+  to {
+    stroke-dashoffset: 565.48;
+  }
+}
+
+.ring-sweep {
+  stroke-dasharray: 565.48;
+  animation: ring-countdown 980ms linear forwards;
+}
+
+@keyframes caption-rise {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.caption-rise {
+  animation: caption-rise 360ms cubic-bezier(0.2, 0.9, 0.3, 1) forwards;
+}
+
+/* Champagne camera flash */
+@keyframes champagne-flash {
+  0% {
+    opacity: 0;
+  }
+  18% {
+    opacity: 0.96;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+.flash-overlay {
+  background: radial-gradient(circle, #fffdf9 0%, #f9ebd2 55%, #f4d4dc 100%);
+  animation: champagne-flash 520ms ease-out forwards;
+}
+
+/* Photo reveal card */
+@keyframes photo-reveal {
+  0% {
+    opacity: 0;
+    transform: scale(0.86) translateY(22px);
+    filter: brightness(1.35);
+  }
+  60% {
+    opacity: 1;
+    transform: scale(1.015) translateY(0);
+    filter: brightness(1.04);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+    filter: brightness(1);
+  }
+}
+
+.photo-reveal {
+  animation: photo-reveal 640ms cubic-bezier(0.18, 0.92, 0.3, 1.04) forwards;
+}
+
+/* Hide scrollbars on touch carousels */
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+/* Clean print stylesheet — prints ONLY the framed photo */
+.print-only-photo {
+  display: none;
+}
+
+@media print {
+  @page {
+    margin: 0;
+    size: portrait;
+  }
+
+  html,
+  body {
+    background: #ffffff !important;
+    overflow: visible !important;
+    height: auto !important;
+  }
+
+  .totem-viewport {
+    display: none !important;
+  }
+
+  .print-only-photo {
+    display: flex !important;
+    align-items: center;
+    justify-content: center;
+    width: 100vw;
+    height: 100vh;
+    margin: 0;
+    padding: 0;
+  }
+
+  .print-only-photo img {
+    max-width: 100%;
+    max-height: 100%;
+    object-fit: contain;
+  }
+}
