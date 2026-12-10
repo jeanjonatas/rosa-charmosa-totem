@@ -5,7 +5,9 @@ let audioCtx: AudioContext | null = null;
 function getCtx(): AudioContext | null {
   if (typeof window === 'undefined') return null;
   if (!audioCtx) {
-    const Ctx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    const Ctx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
     if (!Ctx) return null;
     audioCtx = new Ctx();
   }
@@ -46,34 +48,38 @@ function playTone(
 
 export function playStartChime(muted: boolean): void {
   if (muted) return;
-  // Warm ascending champagne chord (C5 - E5 - G5 - B5)
   playTone(523.25, 0.35, 'triangle', 0.1, 0);
   playTone(659.25, 0.38, 'triangle', 0.1, 0.07);
   playTone(783.99, 0.45, 'sine', 0.11, 0.14);
   playTone(987.77, 0.55, 'sine', 0.09, 0.21);
 }
 
+export function playNextPoseCue(muted: boolean): void {
+  if (muted) return;
+  // Bright two-note cue letting the guest know it's time to switch pose
+  playTone(659.25, 0.28, 'sine', 0.1, 0);
+  playTone(987.77, 0.42, 'triangle', 0.11, 0.11);
+}
+
 export function playCountdownBeat(secondsLeft: number, muted: boolean): void {
   if (muted) return;
-  // Rising crystalline chime as countdown approaches 1
   const freqs: Record<number, number> = {
     5: 440,
     4: 493.88,
-    3: 587.33, // D5
-    2: 659.25, // E5
-    1: 880.0,  // A5 — energetic climax
+    3: 587.33,
+    2: 659.25,
+    1: 880.0,
   };
   const baseFreq = freqs[secondsLeft] ?? 587.33;
   playTone(baseFreq, 0.32, 'triangle', 0.14, 0);
   playTone(baseFreq * 2, 0.24, 'sine', 0.06, 0.015);
 }
 
-export function playShutterFlash(muted: boolean): void {
+export function playShutterFlash(muted: boolean, finale = true): void {
   if (muted) return;
   const ctx = getCtx();
   if (!ctx) return;
 
-  // Crisp studio shutter click (short filtered noise burst)
   const bufferSize = Math.floor(ctx.sampleRate * 0.09);
   const buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
   const data = buffer.getChannelData(0);
@@ -97,9 +103,10 @@ export function playShutterFlash(muted: boolean): void {
   gain.connect(ctx.destination);
   noise.start();
 
-  // Sparkling celebration arpeggio right after the shutter
-  playTone(783.99, 0.45, 'sine', 0.1, 0.09);
-  playTone(987.77, 0.45, 'sine', 0.1, 0.16);
-  playTone(1174.66, 0.55, 'triangle', 0.11, 0.23);
-  playTone(1567.98, 0.75, 'sine', 0.09, 0.31);
+  if (finale) {
+    playTone(783.99, 0.45, 'sine', 0.1, 0.09);
+    playTone(987.77, 0.45, 'sine', 0.1, 0.16);
+    playTone(1174.66, 0.55, 'triangle', 0.11, 0.23);
+    playTone(1567.98, 0.75, 'sine', 0.09, 0.31);
+  }
 }

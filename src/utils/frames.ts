@@ -1,8 +1,9 @@
-// High-resolution (1080x1920) HTML5 Canvas compositor using official Rosa Charmosa logos & typography
+// High-resolution (1080x1920) HTML5 Canvas compositor for Rosa Charmosa
+// Supports single-pose frames (3 clean styles) AND a luxury 3-pose vertical collage strip.
+// No color-distorting filters — true dress color fidelity is preserved.
 import { asset } from '~/utils/asset';
 
-export type FrameId = 'gala' | 'capa' | 'polaroid' | 'clean';
-export type FilterId = 'natural' | 'brilho' | 'editorial';
+export type FrameId = 'gala' | 'capa' | 'clean';
 
 export interface FrameOption {
   id: FrameId;
@@ -10,40 +11,10 @@ export interface FrameOption {
   subtitle: string;
 }
 
-export interface FilterOption {
-  id: FilterId;
-  label: string;
-  cssFilter: string;
-}
-
 export const FRAMES: FrameOption[] = [
-  { id: 'gala', label: 'Gala Dourada', subtitle: 'Clássico da loja' },
-  { id: 'capa', label: 'Capa Charmosa', subtitle: 'Estilo revista' },
-  { id: 'polaroid', label: 'Polaroid Festa', subtitle: 'Com ocasião' },
-  { id: 'clean', label: 'Editorial Clean', subtitle: 'Ideal p/ Stories' },
-];
-
-export const FILTERS: FilterOption[] = [
-  { id: 'natural', label: 'Natural', cssFilter: 'none' },
-  {
-    id: 'brilho',
-    label: 'Brilho de Festa',
-    cssFilter: 'brightness(1.06) contrast(1.06) saturate(1.12) sepia(0.06)',
-  },
-  {
-    id: 'editorial',
-    label: 'Clássico P&B',
-    cssFilter: 'grayscale(1) contrast(1.14) brightness(1.04)',
-  },
-];
-
-export const OCCASIONS = [
-  'Pronta para brilhar',
-  'Madrinha',
-  'Formatura',
-  '15 Anos',
-  'Mãe dos Noivos',
-  'Convidada Especial',
+  { id: 'gala', label: 'Gala Dourada', subtitle: 'Clássico' },
+  { id: 'capa', label: 'Capa Charmosa', subtitle: 'Revista' },
+  { id: 'clean', label: 'Clean', subtitle: 'Stories' },
 ];
 
 const OUT_W = 1080;
@@ -97,7 +68,6 @@ export function loadBrandLogos(): Promise<BrandLogos> {
   return logosPromise;
 }
 
-/** Draws an image centered horizontally at (cx, topY) scaled to targetHeight */
 function drawLogoCentered(
   ctx: CanvasRenderingContext2D,
   img: HTMLImageElement,
@@ -116,15 +86,13 @@ function drawLogoCentered(
   ctx.drawImage(img, cx - w / 2, topY, w, h);
 }
 
-/** Draws source image with cover-fit inside target rect (dx, dy, dw, dh) */
 function drawCoverImage(
   ctx: CanvasRenderingContext2D,
   source: HTMLCanvasElement,
   dx: number,
   dy: number,
   dw: number,
-  dh: number,
-  cssFilter: string
+  dh: number
 ): void {
   const sw = source.width;
   const sh = source.height;
@@ -148,7 +116,6 @@ function drawCoverImage(
   ctx.beginPath();
   ctx.rect(dx, dy, dw, dh);
   ctx.clip();
-  ctx.filter = cssFilter;
   ctx.drawImage(source, sx, sy, sWidth, sHeight, dx, dy, dw, dh);
   ctx.restore();
 }
@@ -182,30 +149,26 @@ function drawCornerOrnaments(
   ctx.restore();
 }
 
-function renderGala(
+function renderGalaSingle(
   ctx: CanvasRenderingContext2D,
   source: HTMLCanvasElement,
-  logos: BrandLogos,
-  cssFilter: string,
-  occasion: string
+  logos: BrandLogos
 ): void {
-  drawCoverImage(ctx, source, 0, 0, OUT_W, OUT_H, cssFilter);
+  drawCoverImage(ctx, source, 0, 0, OUT_W, OUT_H);
 
-  // Subtle top & bottom burgundy vignette
-  const topGrad = ctx.createLinearGradient(0, 0, 0, 360);
-  topGrad.addColorStop(0, 'rgba(63, 26, 32, 0.84)');
+  const topGrad = ctx.createLinearGradient(0, 0, 0, 340);
+  topGrad.addColorStop(0, 'rgba(63, 26, 32, 0.82)');
   topGrad.addColorStop(1, 'rgba(63, 26, 32, 0)');
   ctx.fillStyle = topGrad;
-  ctx.fillRect(0, 0, OUT_W, 360);
+  ctx.fillRect(0, 0, OUT_W, 340);
 
-  const botGrad = ctx.createLinearGradient(0, OUT_H - 440, 0, OUT_H);
+  const botGrad = ctx.createLinearGradient(0, OUT_H - 420, 0, OUT_H);
   botGrad.addColorStop(0, 'rgba(63, 26, 32, 0)');
   botGrad.addColorStop(0.5, 'rgba(63, 26, 32, 0.78)');
   botGrad.addColorStop(1, 'rgba(42, 18, 22, 0.96)');
   ctx.fillStyle = botGrad;
-  ctx.fillRect(0, OUT_H - 440, OUT_W, 440);
+  ctx.fillRect(0, OUT_H - 420, OUT_W, 420);
 
-  // Double champagne-gold & rose hairline frame
   ctx.strokeStyle = 'rgba(201, 169, 97, 0.78)';
   ctx.lineWidth = 2.5;
   ctx.strokeRect(42, 42, OUT_W - 84, OUT_H - 84);
@@ -216,50 +179,46 @@ function renderGala(
 
   drawCornerOrnaments(ctx, 34, 34, OUT_W - 68, OUT_H - 68, 56, COLORS.goldLight);
 
-  // Official pink rose logo at top + occasion eyebrow
   drawLogoCentered(ctx, logos.roseMark, OUT_W / 2, 82, 114);
 
   ctx.textAlign = 'center';
   ctx.fillStyle = COLORS.goldLight;
   ctx.font = '400 22px "Jost Variable", Jost, sans-serif';
-  ctx.fillText(`✦  ${occasion.toUpperCase()}  ✦`, OUT_W / 2, 238);
+  ctx.fillText('✦  PRÉVIA DA FESTA  ✦', OUT_W / 2, 236);
 
-  // Official Rosa Charmosa wordmark at bottom
-  drawLogoCentered(ctx, logos.wordmarkDark, OUT_W / 2, OUT_H - 228, 92, 660);
+  drawLogoCentered(ctx, logos.wordmarkDark, OUT_W / 2, OUT_H - 224, 92, 660);
 
   ctx.strokeStyle = 'rgba(201, 169, 97, 0.65)';
   ctx.lineWidth = 1.5;
   ctx.beginPath();
-  ctx.moveTo(OUT_W / 2 - 140, OUT_H - 118);
-  ctx.lineTo(OUT_W / 2 + 140, OUT_H - 118);
+  ctx.moveTo(OUT_W / 2 - 140, OUT_H - 114);
+  ctx.lineTo(OUT_W / 2 + 140, OUT_H - 114);
   ctx.stroke();
 
   ctx.fillStyle = COLORS.goldLight;
   ctx.font = '300 22px "Jost Variable", Jost, sans-serif';
-  ctx.fillText('@ROSACHARMOSAVESTIDOS  ·  GOIÂNIA', OUT_W / 2, OUT_H - 80);
+  ctx.fillText('@ROSACHARMOSAVESTIDOS  ·  GOIÂNIA', OUT_W / 2, OUT_H - 76);
 }
 
-function renderCapa(
+function renderCapaSingle(
   ctx: CanvasRenderingContext2D,
   source: HTMLCanvasElement,
-  logos: BrandLogos,
-  cssFilter: string,
-  occasion: string
+  logos: BrandLogos
 ): void {
-  drawCoverImage(ctx, source, 0, 0, OUT_W, OUT_H, cssFilter);
+  drawCoverImage(ctx, source, 0, 0, OUT_W, OUT_H);
 
-  const topGrad = ctx.createLinearGradient(0, 0, 0, 470);
+  const topGrad = ctx.createLinearGradient(0, 0, 0, 460);
   topGrad.addColorStop(0, 'rgba(42, 18, 22, 0.78)');
-  topGrad.addColorStop(0.65, 'rgba(42, 18, 22, 0.28)');
+  topGrad.addColorStop(0.65, 'rgba(42, 18, 22, 0.25)');
   topGrad.addColorStop(1, 'rgba(42, 18, 22, 0)');
   ctx.fillStyle = topGrad;
-  ctx.fillRect(0, 0, OUT_W, 470);
+  ctx.fillRect(0, 0, OUT_W, 460);
 
-  const botGrad = ctx.createLinearGradient(0, OUT_H - 470, 0, OUT_H);
+  const botGrad = ctx.createLinearGradient(0, OUT_H - 440, 0, OUT_H);
   botGrad.addColorStop(0, 'rgba(42, 18, 22, 0)');
   botGrad.addColorStop(1, 'rgba(42, 18, 22, 0.92)');
   ctx.fillStyle = botGrad;
-  ctx.fillRect(0, OUT_H - 470, OUT_W, 470);
+  ctx.fillRect(0, OUT_H - 440, OUT_W, 440);
 
   ctx.strokeStyle = 'rgba(251, 247, 244, 0.55)';
   ctx.lineWidth = 2;
@@ -270,7 +229,6 @@ function renderCapa(
   ctx.font = '400 22px "Jost Variable", Jost, sans-serif';
   ctx.fillText('EDIÇÃO ESPECIAL DE FESTA  ·  MODA FESTA GOIÂNIA', OUT_W / 2, 86);
 
-  // Magazine masthead in Cormorant Garamond 300 (same editorial display voice as Hero)
   ctx.save();
   ctx.shadowColor = 'rgba(42, 18, 22, 0.6)';
   ctx.shadowBlur = 24;
@@ -279,117 +237,178 @@ function renderCapa(
   ctx.fillText('CHARMOSA', OUT_W / 2, 248);
   ctx.restore();
 
-  // Left editorial callout
   ctx.textAlign = 'left';
   ctx.fillStyle = COLORS.roseSoft;
-  ctx.font = 'italic 400 50px "Cormorant Garamond", Georgia, serif';
-  ctx.fillText('Prévia da Noite', 70, OUT_H - 236);
+  ctx.font = 'italic 400 54px "Cormorant Garamond", Georgia, serif';
+  ctx.fillText('Pronta para brilhar', 70, OUT_H - 214);
 
-  ctx.fillStyle = COLORS.cream;
-  ctx.font = '300 32px "Jost Variable", Jost, sans-serif';
-  ctx.fillText(occasion, 70, OUT_H - 182);
-
-  // Official wordmark + handle
   if (logos.wordmarkDark.complete && logos.wordmarkDark.naturalWidth > 0) {
-    const h = 44;
+    const h = 48;
     const w = (logos.wordmarkDark.naturalWidth / logos.wordmarkDark.naturalHeight) * h;
-    ctx.drawImage(logos.wordmarkDark, 70, OUT_H - 140, w, h);
+    ctx.drawImage(logos.wordmarkDark, 70, OUT_H - 168, w, h);
   }
 
   ctx.fillStyle = COLORS.goldLight;
-  ctx.font = '300 20px "Jost Variable", Jost, sans-serif';
-  ctx.fillText('@ROSACHARMOSAVESTIDOS', 70, OUT_H - 72);
+  ctx.font = '300 22px "Jost Variable", Jost, sans-serif';
+  ctx.fillText('@ROSACHARMOSAVESTIDOS', 70, OUT_H - 84);
 
-  // Official pink rose badge on bottom right
-  drawLogoCentered(ctx, logos.roseMark, OUT_W - 118, OUT_H - 256, 152);
+  drawLogoCentered(ctx, logos.roseMark, OUT_W - 118, OUT_H - 252, 152);
 }
 
-function renderPolaroid(
+function renderCleanSingle(
   ctx: CanvasRenderingContext2D,
   source: HTMLCanvasElement,
-  logos: BrandLogos,
-  cssFilter: string,
-  occasion: string
+  logos: BrandLogos
 ): void {
-  const bg = ctx.createLinearGradient(0, 0, OUT_W, OUT_H);
-  bg.addColorStop(0, COLORS.cream);
-  bg.addColorStop(1, COLORS.creamWarm);
-  ctx.fillStyle = bg;
-  ctx.fillRect(0, 0, OUT_W, OUT_H);
+  drawCoverImage(ctx, source, 0, 0, OUT_W, OUT_H);
 
-  ctx.strokeStyle = 'rgba(201, 169, 97, 0.42)';
-  ctx.lineWidth = 2;
-  ctx.strokeRect(24, 24, OUT_W - 48, OUT_H - 48);
-
-  const px = 68;
-  const py = 74;
-  const pw = OUT_W - 136;
-  const ph = 1360;
-
-  ctx.save();
-  ctx.shadowColor = 'rgba(42, 26, 30, 0.16)';
-  ctx.shadowBlur = 28;
-  ctx.shadowOffsetY = 10;
-  ctx.fillStyle = '#FFFFFF';
-  ctx.fillRect(px, py, pw, ph);
-  ctx.restore();
-
-  drawCoverImage(ctx, source, px, py, pw, ph, cssFilter);
-
-  ctx.strokeStyle = 'rgba(201, 169, 97, 0.55)';
-  ctx.lineWidth = 2;
-  ctx.strokeRect(px, py, pw, ph);
-
-  // Occasion title in Cormorant Garamond italic
-  ctx.textAlign = 'center';
-  ctx.fillStyle = COLORS.burgundy;
-  ctx.font = 'italic 400 66px "Cormorant Garamond", Georgia, serif';
-  ctx.fillText(occasion, OUT_W / 2, 1526);
-
-  // Official full Rosa Charmosa light logo (rose + ROSA + CHARMOSA + vestidos de festa)
-  drawLogoCentered(ctx, logos.fullLight, OUT_W / 2, 1564, 214, 540);
-
-  const today = new Intl.DateTimeFormat('pt-BR', {
-    day: '2-digit',
-    month: 'long',
-    year: 'numeric',
-  }).format(new Date());
-  ctx.fillStyle = 'rgba(90, 66, 72, 0.72)';
-  ctx.font = '300 21px "Jost Variable", Jost, sans-serif';
-  ctx.fillText(`@rosacharmosavestidos  ·  ${today}`, OUT_W / 2, 1838);
-}
-
-function renderClean(
-  ctx: CanvasRenderingContext2D,
-  source: HTMLCanvasElement,
-  logos: BrandLogos,
-  cssFilter: string,
-  occasion: string
-): void {
-  drawCoverImage(ctx, source, 0, 0, OUT_W, OUT_H, cssFilter);
-
-  const botGrad = ctx.createLinearGradient(0, OUT_H - 300, 0, OUT_H);
+  const botGrad = ctx.createLinearGradient(0, OUT_H - 280, 0, OUT_H);
   botGrad.addColorStop(0, 'rgba(42, 18, 22, 0)');
   botGrad.addColorStop(1, 'rgba(42, 18, 22, 0.74)');
   ctx.fillStyle = botGrad;
-  ctx.fillRect(0, OUT_H - 300, OUT_W, 300);
+  ctx.fillRect(0, OUT_H - 280, OUT_W, 280);
 
-  drawLogoCentered(ctx, logos.roseMark, OUT_W / 2, OUT_H - 252, 82);
-  drawLogoCentered(ctx, logos.wordmarkDark, OUT_W / 2, OUT_H - 154, 58, 440);
+  drawLogoCentered(ctx, logos.roseMark, OUT_W / 2, OUT_H - 242, 82);
+  drawLogoCentered(ctx, logos.wordmarkDark, OUT_W / 2, OUT_H - 144, 58, 440);
 
   ctx.textAlign = 'center';
   ctx.fillStyle = COLORS.goldLight;
   ctx.font = '300 20px "Jost Variable", Jost, sans-serif';
-  ctx.fillText(`${occasion.toUpperCase()}  ·  @ROSACHARMOSAVESTIDOS`, OUT_W / 2, OUT_H - 58);
+  ctx.fillText('@ROSACHARMOSAVESTIDOS', OUT_W / 2, OUT_H - 54);
+}
+
+/**
+ * Renders a luxury 3-in-1 editorial photo collage (1080x1920):
+ * - Pose 1 prominent on the left (tall portrait showing the full front of the dress)
+ * - Pose 2 & Pose 3 stacked on the right (side profile + back / movement)
+ * Styled dynamically to match Gala Dourada, Capa Charmosa, or Clean!
+ */
+export async function renderThreePoseCollage(
+  sources: HTMLCanvasElement[],
+  frame: FrameId
+): Promise<HTMLCanvasElement> {
+  const logos = await loadBrandLogos();
+  const out = document.createElement('canvas');
+  out.width = OUT_W;
+  out.height = OUT_H;
+  const ctx = out.getContext('2d');
+  if (!ctx || sources.length === 0) return out;
+
+  const p1 = sources[0];
+  const p2 = sources[1] ?? sources[0];
+  const p3 = sources[2] ?? sources[0];
+
+  const isLight = frame === 'capa';
+
+  // Background
+  if (isLight) {
+    const bg = ctx.createLinearGradient(0, 0, OUT_W, OUT_H);
+    bg.addColorStop(0, COLORS.cream);
+    bg.addColorStop(1, COLORS.creamWarm);
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, OUT_W, OUT_H);
+  } else {
+    const bg = ctx.createLinearGradient(0, 0, 0, OUT_H);
+    bg.addColorStop(0, COLORS.burgundyDeep);
+    bg.addColorStop(0.5, '#2F1318');
+    bg.addColorStop(1, '#230D11');
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, OUT_W, OUT_H);
+  }
+
+  // Outer editorial border
+  if (frame === 'gala') {
+    ctx.strokeStyle = 'rgba(201, 169, 97, 0.72)';
+    ctx.lineWidth = 2.5;
+    ctx.strokeRect(32, 32, OUT_W - 64, OUT_H - 64);
+    drawCornerOrnaments(ctx, 24, 24, OUT_W - 48, OUT_H - 48, 48, COLORS.goldLight);
+  } else if (frame === 'capa') {
+    ctx.strokeStyle = 'rgba(201, 169, 97, 0.45)';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(28, 28, OUT_W - 56, OUT_H - 56);
+  }
+
+  // Top Header
+  ctx.textAlign = 'center';
+  if (frame === 'capa') {
+    ctx.fillStyle = COLORS.burgundy;
+    ctx.font = '300 124px "Cormorant Garamond", Georgia, serif';
+    ctx.fillText('CHARMOSA', OUT_W / 2, 162);
+    ctx.fillStyle = COLORS.ink;
+    ctx.font = '300 22px "Jost Variable", Jost, sans-serif';
+    ctx.fillText('ENSAIO PRÉVIA DA FESTA  ·  3 POSES', OUT_W / 2, 206);
+  } else if (frame === 'gala') {
+    drawLogoCentered(ctx, logos.roseMark, OUT_W / 2, 62, 92);
+    ctx.fillStyle = COLORS.goldLight;
+    ctx.font = '400 22px "Jost Variable", Jost, sans-serif';
+    ctx.fillText('✦  ENSAIO PRÉVIA DA FESTA  ✦', OUT_W / 2, 198);
+  } else {
+    ctx.fillStyle = COLORS.goldLight;
+    ctx.font = 'italic 400 44px "Cormorant Garamond", Georgia, serif';
+    ctx.fillText('Sua prévia da festa', OUT_W / 2, 134);
+  }
+
+  // Editorial 3-Photo Asymmetric Grid (shows full dress height cleanly!)
+  const pad = 56;
+  const gap = 22;
+  const gridTop = frame === 'clean' ? 186 : 244;
+  const gridHeight = 1320;
+  const totalW = OUT_W - pad * 2;
+  const leftW = Math.round(totalW * 0.54);
+  const rightW = totalW - leftW - gap;
+  const rightH = Math.round((gridHeight - gap) / 2);
+
+  // Subtle shadow behind photos
+  const drawSlot = (src: HTMLCanvasElement, x: number, y: number, w: number, h: number) => {
+    ctx.save();
+    ctx.shadowColor = isLight ? 'rgba(42, 26, 30, 0.16)' : 'rgba(0, 0, 0, 0.45)';
+    ctx.shadowBlur = 24;
+    ctx.shadowOffsetY = 8;
+    ctx.fillStyle = isLight ? '#FFFFFF' : '#18090C';
+    ctx.fillRect(x, y, w, h);
+    ctx.restore();
+
+    drawCoverImage(ctx, src, x, y, w, h);
+
+    ctx.strokeStyle = isLight ? 'rgba(201, 169, 97, 0.55)' : 'rgba(230, 212, 167, 0.42)';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(x, y, w, h);
+  };
+
+  // Left tall hero pose (Pose 1 - Front)
+  drawSlot(p1, pad, gridTop, leftW, gridHeight);
+  // Top-right pose (Pose 2 - Side)
+  drawSlot(p2, pad + leftW + gap, gridTop, rightW, rightH);
+  // Bottom-right pose (Pose 3 - Back / Finale)
+  drawSlot(p3, pad + leftW + gap, gridTop + rightH + gap, rightW, rightH);
+
+  // Footer Signature (official Rosa Charmosa logos)
+  const footerTop = gridTop + gridHeight + 46;
+  if (isLight) {
+    drawLogoCentered(ctx, logos.fullLight, OUT_W / 2, footerTop, 200, 520);
+    ctx.fillStyle = 'rgba(90, 66, 72, 0.78)';
+    ctx.font = '300 22px "Jost Variable", Jost, sans-serif';
+    ctx.fillText('@rosacharmosavestidos  ·  Goiânia', OUT_W / 2, OUT_H - 64);
+  } else {
+    drawLogoCentered(ctx, logos.wordmarkDark, OUT_W / 2, footerTop + 42, 86, 620);
+    ctx.strokeStyle = 'rgba(201, 169, 97, 0.55)';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(OUT_W / 2 - 130, footerTop + 150);
+    ctx.lineTo(OUT_W / 2 + 130, footerTop + 150);
+    ctx.stroke();
+
+    ctx.fillStyle = COLORS.goldLight;
+    ctx.font = '300 22px "Jost Variable", Jost, sans-serif';
+    ctx.fillText('@ROSACHARMOSAVESTIDOS  ·  MODA FESTA', OUT_W / 2, footerTop + 190);
+  }
+
+  return out;
 }
 
 export async function renderFramedPhoto(
   sourceCanvas: HTMLCanvasElement,
-  options: {
-    frame: FrameId;
-    filter: FilterId;
-    occasion: string;
-  }
+  frame: FrameId
 ): Promise<HTMLCanvasElement> {
   const logos = await loadBrandLogos();
   const out = document.createElement('canvas');
@@ -398,21 +417,15 @@ export async function renderFramedPhoto(
   const ctx = out.getContext('2d');
   if (!ctx) return out;
 
-  const filterObj = FILTERS.find((f) => f.id === options.filter) ?? FILTERS[0];
-  const cssFilter = filterObj.cssFilter;
-
-  switch (options.frame) {
+  switch (frame) {
     case 'gala':
-      renderGala(ctx, sourceCanvas, logos, cssFilter, options.occasion);
+      renderGalaSingle(ctx, sourceCanvas, logos);
       break;
     case 'capa':
-      renderCapa(ctx, sourceCanvas, logos, cssFilter, options.occasion);
-      break;
-    case 'polaroid':
-      renderPolaroid(ctx, sourceCanvas, logos, cssFilter, options.occasion);
+      renderCapaSingle(ctx, sourceCanvas, logos);
       break;
     case 'clean':
-      renderClean(ctx, sourceCanvas, logos, cssFilter, options.occasion);
+      renderCleanSingle(ctx, sourceCanvas, logos);
       break;
   }
 

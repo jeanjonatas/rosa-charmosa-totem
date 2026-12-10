@@ -1,16 +1,15 @@
 import { createSignal, createEffect, onMount, onCleanup, Show, For } from 'solid-js';
 import { asset } from '~/utils/asset';
 import {
-  FILTERS,
   FRAMES,
-  OCCASIONS,
   loadBrandLogos,
   renderFramedPhoto,
-  type FilterId,
+  renderThreePoseCollage,
   type FrameId,
 } from '~/utils/frames';
 import {
   playCountdownBeat,
+  playNextPoseCue,
   playShutterFlash,
   playStartChime,
   unlockAudio,
@@ -18,46 +17,80 @@ import {
 import { launchSparkles } from '~/utils/confetti';
 import { createQrDelivery, type QrDeliveryResult } from '~/utils/qrDelivery';
 
-type Stage = 'attract' | 'mirror' | 'countdown' | 'review' | 'deliver';
+type Stage = 'attract' | 'mirror' | 'countdown' | 'between' | 'review' | 'deliver';
+type SessionMode = 1 | 3;
+
+interface PoseGuide {
+  stepTitle: string;
+  mirrorHint: string;
+  interludeHeadline: string;
+  interludeSub: string;
+}
+
+const POSE_GUIDES: PoseGuide[] = [
+  {
+    stepTitle: 'Pose 1 de 3 · Frente',
+    mirrorHint: 'Mostre a frente do vestido',
+    interludeHeadline: 'Arrasou! ✨',
+    interludeSub: 'Agora vire de ladinho ou dê um movimento na saia',
+  },
+  {
+    stepTitle: 'Pose 2 de 3 · De Lado',
+    mirrorHint: 'De lado ou em movimento',
+    interludeHeadline: 'Deslumbrante! 🌸',
+    interludeSub: 'Última pose! Mostre as costas ou faça um giro',
+  },
+  {
+    stepTitle: 'Pose 3 de 3 · Gran Finale',
+    mirrorHint: 'Costas ou sua melhor pose',
+    interludeHeadline: 'Perfeita! ✨',
+    interludeSub: 'Montando seu ensaio...',
+  },
+];
 
 const COUNTDOWN_COPY: Record<number, string> = {
-  5: 'Dê um passinho para trás...',
-  4: 'Mostre o caimento do vestido...',
-  3: 'Ajeite a postura...',
+  5: 'Ajeite o vestido...',
+  4: 'Postura de gala...',
+  3: 'Olhe para a câmera...',
   2: 'Sorria, Charmosa...',
   1: 'É o seu momento! ✨',
 };
 
-// 6 orbiting rose positions around the countdown ring (degrees)
 const ORBIT_ANGLES = [0, 60, 120, 180, 240, 300];
 
-// Floating side roses during countdown
 const FLOATING_ROSES = [
-  { left: '8%', bottom: '18%', delay: '0s', drift: '14px', size: 'h-9' },
+  { left: '7%', bottom: '18%', delay: '0s', drift: '14px', size: 'h-9' },
   { left: '82%', bottom: '22%', delay: '0.45s', drift: '-16px', size: 'h-10' },
-  { left: '14%', bottom: '56%', delay: '0.9s', drift: '18px', size: 'h-8' },
+  { left: '13%', bottom: '56%', delay: '0.9s', drift: '18px', size: 'h-8' },
   { left: '78%', bottom: '60%', delay: '1.3s', drift: '-14px', size: 'h-9' },
 ];
 
 export default function TotemApp() {
   const [stage, setStage] = createSignal<Stage>('attract');
+  const [sessionMode, setSessionMode] = createSignal<SessionMode>(3);
+  const [currentPoseIdx, setCurrentPoseIdx] = createSignal(0);
+
+  // Store staff / test settings (tucked inside discreet gear menu)
+  const [showSettings, setShowSettings] = createSignal(false);
   const [muted, setMuted] = createSignal(false);
   const [timerSeconds, setTimerSeconds] = createSignal<3 | 5>(3);
-  const [countdownVal, setCountdownVal] = createSignal(3);
   const [facingMode, setFacingMode] = createSignal<'user' | 'environment'>('user');
+  const [isFullscreen, setIsFullscreen] = createSignal(false);
+
+  // Live capture state
+  const [countdownVal, setCountdownVal] = createSignal(3);
   const [cameraError, setCameraError] = createSignal<string | null>(null);
   const [cameraReady, setCameraReady] = createSignal(false);
   const [flashing, setFlashing] = createSignal(false);
-  const [isFullscreen, setIsFullscreen] = createSignal(false);
+  const [liveThumbs, setLiveThumbs] = createSignal<string[]>([]);
 
-  // Customization state
+  // Review & Carousel state
   const [selectedFrame, setSelectedFrame] = createSignal<FrameId>('gala');
-  const [selectedFilter, setSelectedFilter] = createSignal<FilterId>('brilho');
-  const [selectedOccasion, setSelectedOccasion] = createSignal<string>(OCCASIONS[0]);
+  const [rawPoses, setRawPoses] = createSignal<HTMLCanvasElement[]>([]);
+  const [carouselSlides, setCarouselSlides] = createSignal<{ label: string; dataUrl: string }[]>([]);
+  const [activeSlide, setActiveSlide] = createSignal(0);
 
-  // Photo buffers & QR delivery
-  const [cleanCanvas, setCleanCanvas] = createSignal<HTMLCanvasElement | null>(null);
-  const [framedDataUrl, setFramedDataUrl] = createSignal<string>('');
+  // Delivery state
   const [qrDelivery, setQrDelivery] = createSignal<QrDeliveryResult | null>(null);
   const [qrLoading, setQrLoading] = createSignal(false);
   const [shareStatus, setShareStatus] = createSignal<string | null>(null);
@@ -68,13 +101,28 @@ export default function TotemApp() {
   let fileInputRef: HTMLInputElement | undefined;
   let mediaStream: MediaStream | null = null;
   let countdownInterval: number | undefined;
+  let interludeTimeout: number | undefined;
   let idleInterval: number | undefined;
   let stopSparkles: (() => void) | null = null;
+  let captureRunId = 0;
   let renderSeq = 0;
+  let touchStartX = 0;
 
   onMount(() => {
     loadBrandLogos();
   });
+
+  function clearTimers() {
+    captureRunId++;
+    if (countdownInterval) {
+      window.clearInterval(countdownInterval);
+      countdownInterval = undefined;
+    }
+    if (interludeTimeout) {
+      window.clearTimeout(interludeTimeout);
+      interludeTimeout = undefined;
+    }
+  }
 
   function stopCamera() {
     if (mediaStream) {
@@ -90,7 +138,7 @@ export default function TotemApp() {
 
     if (!navigator.mediaDevices?.getUserMedia) {
       setCameraError(
-        'Seu navegador não liberou acesso à câmera. Use HTTPS ou teste com uma foto da galeria.'
+        'A câmera não está disponível neste navegador. Use HTTPS ou teste com fotos da galeria.'
       );
       return;
     }
@@ -112,30 +160,47 @@ export default function TotemApp() {
       }
     } catch {
       setCameraError(
-        'Não conseguimos acessar a câmera. Verifique a permissão do navegador ou escolha uma foto da galeria abaixo.'
+        'Verifique a permissão de câmera no navegador ou use fotos da galeria para testar.'
       );
     }
   }
 
-  // Re-render framed preview whenever clean photo or styling changes
+  // Re-compose all slides (3-in-1 collage + each pose) whenever rawPoses or selectedFrame changes
   createEffect(() => {
-    const src = cleanCanvas();
+    const poses = rawPoses();
     const frame = selectedFrame();
-    const filter = selectedFilter();
-    const occasion = selectedOccasion();
-    if (!src) return;
+    if (poses.length === 0) return;
 
     const seq = ++renderSeq;
-    const renderNow = async () => {
+    const renderAll = async () => {
       if (document.fonts?.ready) {
         await document.fonts.ready.catch(() => {});
       }
-      const composed = await renderFramedPhoto(src, { frame, filter, occasion });
+
+      const slides: { label: string; dataUrl: string }[] = [];
+
+      if (poses.length > 1) {
+        const collage = await renderThreePoseCollage(poses, frame);
+        slides.push({ label: '3 em 1', dataUrl: collage.toDataURL('image/png') });
+      }
+
+      for (let i = 0; i < poses.length; i++) {
+        const framed = await renderFramedPhoto(poses[i], frame);
+        slides.push({
+          label: poses.length > 1 ? `Pose ${i + 1}` : 'Sua Foto',
+          dataUrl: framed.toDataURL('image/png'),
+        });
+      }
+
       if (seq === renderSeq) {
-        setFramedDataUrl(composed.toDataURL('image/png'));
+        setCarouselSlides(slides);
+        if (activeSlide() >= slides.length) {
+          setActiveSlide(0);
+        }
       }
     };
-    renderNow();
+
+    renderAll();
   });
 
   // Auto-reset timer on Deliver screen (LGPD & kiosk readiness)
@@ -159,15 +224,21 @@ export default function TotemApp() {
   });
 
   onCleanup(() => {
+    clearTimers();
     stopCamera();
-    if (countdownInterval) window.clearInterval(countdownInterval);
     if (idleInterval) window.clearInterval(idleInterval);
     if (stopSparkles) stopSparkles();
   });
 
-  function handleStart() {
+  function startSession(mode: SessionMode) {
     unlockAudio();
     playStartChime(muted());
+    setSessionMode(mode);
+    setCurrentPoseIdx(0);
+    setRawPoses([]);
+    setLiveThumbs([]);
+    setCarouselSlides([]);
+    setActiveSlide(0);
     setStage('mirror');
     queueMicrotask(() => startCamera(facingMode()));
   }
@@ -175,7 +246,7 @@ export default function TotemApp() {
   function handleToggleCamera() {
     const next = facingMode() === 'user' ? 'environment' : 'user';
     setFacingMode(next);
-    startCamera(next);
+    if (stage() === 'mirror') startCamera(next);
   }
 
   function handleToggleFullscreen() {
@@ -192,10 +263,24 @@ export default function TotemApp() {
     }
   }
 
-  function triggerCaptureFlow() {
+  function beginPoseSequence() {
     if (!cameraReady() || !videoRef) return;
     unlockAudio();
+    clearTimers();
+    const runId = captureRunId;
+    setRawPoses([]);
+    setLiveThumbs([]);
+    setCurrentPoseIdx(0);
+    runSinglePoseCountdown(0, [], runId);
+  }
 
+  function runSinglePoseCountdown(
+    poseIdx: number,
+    collected: HTMLCanvasElement[],
+    runId: number
+  ) {
+    if (runId !== captureRunId) return;
+    setCurrentPoseIdx(poseIdx);
     const startVal = timerSeconds();
     setCountdownVal(startVal);
     setStage('countdown');
@@ -203,6 +288,10 @@ export default function TotemApp() {
 
     let current = startVal;
     countdownInterval = window.setInterval(() => {
+      if (runId !== captureRunId) {
+        if (countdownInterval) window.clearInterval(countdownInterval);
+        return;
+      }
       current -= 1;
       if (current >= 1) {
         setCountdownVal(current);
@@ -212,13 +301,17 @@ export default function TotemApp() {
           window.clearInterval(countdownInterval);
           countdownInterval = undefined;
         }
-        captureFromVideo();
+        capturePose(poseIdx, collected, runId);
       }
     }, 1000);
   }
 
-  function captureFromVideo() {
-    if (!videoRef) return;
+  function capturePose(
+    poseIdx: number,
+    collected: HTMLCanvasElement[],
+    runId: number
+  ) {
+    if (runId !== captureRunId || !videoRef) return;
     const vw = videoRef.videoWidth || 1080;
     const vh = videoRef.videoHeight || 1920;
 
@@ -234,47 +327,113 @@ export default function TotemApp() {
       ctx.drawImage(videoRef, 0, 0, vw, vh);
     }
 
-    finishCapture(snap);
+    const updated = [...collected, snap];
+    const total = sessionMode();
+    const isLast = poseIdx + 1 >= total;
+
+    // Quick lightweight thumbnail for top progress strip
+    const thumbCanvas = document.createElement('canvas');
+    thumbCanvas.width = 160;
+    thumbCanvas.height = 240;
+    const tCtx = thumbCanvas.getContext('2d');
+    if (tCtx) {
+      tCtx.drawImage(snap, 0, 0, 160, 240);
+      setLiveThumbs((prev) => [...prev, thumbCanvas.toDataURL('image/jpeg', 0.7)]);
+    }
+
+    playShutterFlash(muted(), isLast);
+    setFlashing(true);
+    window.setTimeout(() => setFlashing(false), 480);
+
+    if (isLast) {
+      setRawPoses(updated);
+      setActiveSlide(0);
+      interludeTimeout = window.setTimeout(() => {
+        if (runId !== captureRunId) return;
+        stopCamera();
+        setStage('review');
+        window.setTimeout(() => {
+          if (sparkleCanvasRef) {
+            if (stopSparkles) stopSparkles();
+            stopSparkles = launchSparkles(sparkleCanvasRef);
+          }
+        }, 70);
+      }, 240);
+    } else {
+      // Hands-free breather between poses so she never walks back to the totem
+      setStage('between');
+      interludeTimeout = window.setTimeout(() => {
+        if (runId !== captureRunId) return;
+        playNextPoseCue(muted());
+      }, 650);
+
+      interludeTimeout = window.setTimeout(() => {
+        if (runId !== captureRunId) return;
+        runSinglePoseCountdown(poseIdx + 1, updated, runId);
+      }, 2700);
+    }
   }
 
   function handleGalleryUpload(e: Event) {
     const input = e.currentTarget as HTMLInputElement;
-    const file = input.files?.[0];
-    if (!file) return;
+    const files = Array.from(input.files ?? []).slice(0, 3);
+    if (files.length === 0) return;
     unlockAudio();
+    setShowSettings(false);
 
-    const img = new Image();
-    const url = URL.createObjectURL(file);
-    img.onload = () => {
-      const snap = document.createElement('canvas');
-      snap.width = img.naturalWidth;
-      snap.height = img.naturalHeight;
-      const ctx = snap.getContext('2d');
-      ctx?.drawImage(img, 0, 0);
-      URL.revokeObjectURL(url);
-      finishCapture(snap);
-    };
-    img.src = url;
-    input.value = '';
-  }
-
-  function finishCapture(snap: HTMLCanvasElement) {
-    playShutterFlash(muted());
-    setFlashing(true);
-    setCleanCanvas(snap);
-
-    window.setTimeout(() => {
+    Promise.all(
+      files.map(
+        (file) =>
+          new Promise<HTMLCanvasElement>((resolve) => {
+            const img = new Image();
+            const url = URL.createObjectURL(file);
+            img.onload = () => {
+              const c = document.createElement('canvas');
+              c.width = img.naturalWidth;
+              c.height = img.naturalHeight;
+              c.getContext('2d')?.drawImage(img, 0, 0);
+              URL.revokeObjectURL(url);
+              resolve(c);
+            };
+            img.src = url;
+          })
+      )
+    ).then((canvases) => {
       stopCamera();
+      // If testing 3-pose mode with 1 gallery image, pad to 3 so collage/carousel can be previewed
+      let finalPoses = canvases;
+      if (canvases.length === 1 && sessionMode() === 3) {
+        finalPoses = [canvases[0], canvases[0], canvases[0]];
+      } else if (canvases.length === 2) {
+        finalPoses = [canvases[0], canvases[1], canvases[0]];
+      }
+      setSessionMode(finalPoses.length > 1 ? 3 : 1);
+      setRawPoses(finalPoses);
+      setActiveSlide(0);
+      playShutterFlash(muted(), true);
+      setFlashing(true);
       setStage('review');
+      window.setTimeout(() => setFlashing(false), 480);
       window.setTimeout(() => {
         if (sparkleCanvasRef) {
           if (stopSparkles) stopSparkles();
           stopSparkles = launchSparkles(sparkleCanvasRef);
         }
-      }, 60);
-    }, 160);
+      }, 80);
+    });
 
-    window.setTimeout(() => setFlashing(false), 540);
+    input.value = '';
+  }
+
+  function activeImageUrl(): string {
+    const slides = carouselSlides();
+    return slides[activeSlide()]?.dataUrl ?? slides[0]?.dataUrl ?? '';
+  }
+
+  function stepSlide(delta: number) {
+    const total = carouselSlides().length;
+    if (total <= 1) return;
+    setActiveSlide((prev) => (prev + delta + total) % total);
   }
 
   async function goToDeliver() {
@@ -285,9 +444,9 @@ export default function TotemApp() {
 
     try {
       const result = await createQrDelivery({
-        framedDataUrl: framedDataUrl(),
+        framedDataUrl: activeImageUrl(),
         frame: selectedFrame(),
-        occasion: selectedOccasion(),
+        poseCount: sessionMode(),
       });
       setQrDelivery(result);
     } finally {
@@ -296,27 +455,32 @@ export default function TotemApp() {
   }
 
   function handleRetake() {
+    clearTimers();
     setShareStatus(null);
     setQrDelivery(null);
-    setCleanCanvas(null);
-    setFramedDataUrl('');
+    setRawPoses([]);
+    setLiveThumbs([]);
+    setCarouselSlides([]);
+    setActiveSlide(0);
     setStage('mirror');
     queueMicrotask(() => startCamera(facingMode()));
   }
 
   function resetSession() {
-    if (countdownInterval) window.clearInterval(countdownInterval);
+    clearTimers();
     if (idleInterval) window.clearInterval(idleInterval);
     stopCamera();
-    setCleanCanvas(null);
-    setFramedDataUrl('');
+    setRawPoses([]);
+    setLiveThumbs([]);
+    setCarouselSlides([]);
     setQrDelivery(null);
     setShareStatus(null);
+    setShowSettings(false);
     setStage('attract');
   }
 
   async function handleSaveOrShare() {
-    const dataUrl = framedDataUrl();
+    const dataUrl = activeImageUrl();
     if (!dataUrl) return;
     setShareStatus(null);
 
@@ -346,7 +510,7 @@ export default function TotemApp() {
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
-    setShareStatus('Foto salva neste dispositivo! ✨');
+    setShareStatus('Foto salva neste aparelho! ✨');
   }
 
   function handlePrint() {
@@ -357,73 +521,53 @@ export default function TotemApp() {
     <>
       <div class="totem-viewport">
         <div class="totem-shell">
-          {/* Hidden file input for gallery test fallback */}
           <input
             ref={fileInputRef}
             type="file"
             accept="image/*"
+            multiple
             class="hidden"
             onChange={handleGalleryUpload}
           />
 
-          {/* Top utility controls */}
-          <div class="pointer-events-none absolute inset-x-0 top-0 z-30 flex items-center justify-between px-3.5 py-3">
-            <Show
-              when={stage() !== 'attract'}
-              fallback={
-                <span class="inline-flex items-center gap-1.5 rounded-full border border-[#C9A961]/30 bg-[#2A1A1E]/60 px-3 py-1 text-[10px] font-normal tracking-[0.22em] text-[#E6D4A7] uppercase backdrop-blur-md">
-                  <img src={asset('/logo/tulipa-mark-160.webp')} alt="" class="h-3.5 w-auto" />
-                  Prévia Fase 1
-                </span>
-              }
-            >
+          {/* Discreet top bar — ONLY a subtle store gear icon (no clutter for customers) */}
+          <div class="pointer-events-none absolute inset-x-0 top-0 z-30 flex items-center justify-between px-4 py-3.5">
+            <Show when={stage() !== 'attract'} fallback={<span />}>
               <button
                 type="button"
                 onClick={resetSession}
-                class="pointer-events-auto flex h-9 items-center gap-1.5 rounded-full border border-[#FBF7F4]/20 bg-[#2A1A1E]/70 px-3 text-[11px] font-normal tracking-wider text-[#FBF7F4] uppercase backdrop-blur-md transition active:scale-95"
+                class="pointer-events-auto flex h-11 items-center gap-2 rounded-full border border-[#FBF7F4]/25 bg-[#2A1A1E]/75 px-4 text-xs font-normal tracking-[0.16em] text-[#FBF7F4] uppercase backdrop-blur-md transition active:scale-95"
               >
                 <span>✕</span>
                 <span>Início</span>
               </button>
             </Show>
 
-            <div class="pointer-events-auto flex items-center gap-1.5">
-              <button
-                type="button"
-                aria-label={muted() ? 'Ativar som' : 'Silenciar som'}
-                onClick={() => setMuted((m) => !m)}
-                class="flex h-9 w-9 items-center justify-center rounded-full border border-[#FBF7F4]/20 bg-[#2A1A1E]/70 text-sm text-[#FBF7F4] backdrop-blur-md transition active:scale-95"
-                title={muted() ? 'Ativar som' : 'Silenciar'}
-              >
-                {muted() ? '🔇' : '🔊'}
-              </button>
-              <button
-                type="button"
-                aria-label="Tela cheia"
-                onClick={handleToggleFullscreen}
-                class="flex h-9 w-9 items-center justify-center rounded-full border border-[#FBF7F4]/20 bg-[#2A1A1E]/70 text-xs text-[#FBF7F4] backdrop-blur-md transition active:scale-95"
-                title={isFullscreen() ? 'Sair da tela cheia' : 'Tela cheia (modo totem)'}
-              >
-                {isFullscreen() ? '⤢' : '⛶'}
-              </button>
-            </div>
+            <button
+              type="button"
+              aria-label="Configurações da loja"
+              onClick={() => setShowSettings(true)}
+              class="pointer-events-auto flex h-10 w-10 items-center justify-center rounded-full border border-[#FBF7F4]/15 bg-[#2A1A1E]/45 text-sm text-[#FBF7F4]/65 backdrop-blur-md transition hover:text-[#FBF7F4] active:scale-95"
+              title="Configurações do totem (equipe da loja)"
+            >
+              ⚙
+            </button>
           </div>
 
           {/* =========================================================
-              STAGE 1: ATTRACT / STANDBY (Official Rose + Gala Mood)
+              STAGE 1: ATTRACT / STANDBY — Clean, Inviting, 2 Big Buttons
               ========================================================= */}
           <Show when={stage() === 'attract'}>
-            <div class="stage-enter relative flex h-full w-full flex-col items-center justify-between overflow-hidden px-6 pt-14 pb-7 text-center">
-              {/* Animated bokeh + floating subtle roses */}
+            <div class="stage-enter relative flex h-full w-full flex-col items-center justify-between overflow-hidden px-6 pt-12 pb-8 text-center">
+              {/* Party bokeh + soft brand roses */}
               <div class="pointer-events-none absolute inset-0 overflow-hidden">
                 <div class="bokeh-orb-a absolute -top-16 -left-16 h-72 w-72 rounded-full bg-[#E9A8B8]/25 blur-3xl" />
                 <div class="bokeh-orb-b absolute top-1/3 -right-20 h-80 w-80 rounded-full bg-[#C9A961]/22 blur-3xl" />
                 <div class="bokeh-orb-c absolute -bottom-20 left-1/4 h-72 w-72 rounded-full bg-[#8A4552]/40 blur-3xl" />
-                {/* Watermark rose like Hero.astro */}
                 <img
                   src={asset('/logo/tulipa-mark-160.webp')}
                   alt=""
-                  class="absolute -right-6 bottom-20 h-44 w-auto rotate-12 opacity-[0.09] blur-[0.5px]"
+                  class="absolute -right-6 bottom-24 h-44 w-auto rotate-12 opacity-[0.09]"
                 />
                 <img
                   src={asset('/logo/tulipa-mark-160.webp')}
@@ -431,11 +575,10 @@ export default function TotemApp() {
                   class="absolute -left-5 top-28 h-32 w-auto -rotate-12 opacity-[0.08]"
                 />
                 <div class="absolute inset-3.5 rounded-2xl border border-[#C9A961]/25" />
-                <div class="absolute inset-5 rounded-xl border border-[#E9A8B8]/12" />
               </div>
 
-              {/* Official Brand Lockup (Rose + ROSA CHARMOSA + vestidos de festa) */}
-              <div class="relative z-10 flex flex-col items-center">
+              {/* Official Brand Lockup */}
+              <div class="relative z-10 flex flex-col items-center pt-2">
                 <img
                   src={asset('/logo/rosa-charmosa-dark-800.webp')}
                   alt="Rosa Charmosa — vestidos de festa"
@@ -443,59 +586,76 @@ export default function TotemApp() {
                 />
                 <div class="mt-3 flex items-center justify-center gap-2.5 text-[#E6D4A7]">
                   <span class="h-px w-8 bg-gradient-to-r from-transparent to-[#C9A961]/80" />
-                  <span class="text-[10px] font-normal tracking-[0.3em] uppercase">
+                  <span class="text-[11px] font-normal tracking-[0.28em] uppercase">
                     Espelho das Charmosas
                   </span>
                   <span class="h-px w-8 bg-gradient-to-l from-transparent to-[#C9A961]/80" />
                 </div>
               </div>
 
-              {/* Editorial Hero Invitation (Cormorant Garamond 300 + Jost 300) */}
+              {/* Hero Copy */}
               <div class="relative z-10 flex max-w-xs flex-col items-center">
-                <h1 class="font-serif text-[2.45rem] leading-[1.06] font-light tracking-tight text-[#FBF7F4] sm:text-[2.75rem]">
+                <h1 class="font-serif text-[2.6rem] leading-[1.05] font-light tracking-tight text-[#FBF7F4] sm:text-[2.95rem]">
                   Veja como você vai{' '}
                   <span class="italic text-[#E9A8B8]">brilhar na festa</span>
                 </h1>
-
-                <div class="mt-3.5 flex items-center justify-center gap-2.5 text-[#C9A961]/80" aria-hidden="true">
+                <div class="mt-4 flex items-center justify-center gap-2.5 text-[#C9A961]/80" aria-hidden="true">
                   <span class="h-px w-10 bg-gradient-to-r from-transparent to-[#C9A961]/70" />
                   <span class="text-[10px]">✦</span>
                   <span class="h-px w-10 bg-gradient-to-l from-transparent to-[#C9A961]/70" />
                 </div>
-
                 <p class="mt-3 text-sm leading-relaxed font-light text-[#F4D4DC]/85">
-                  Pose com o seu vestido, viva a contagem mágica e leve sua lembrança pelo QR Code ou impressa na hora.
+                  Toque abaixo para fazer sua prévia e levar no celular pelo QR Code.
                 </p>
-
-                <button
-                  type="button"
-                  onClick={handleStart}
-                  class="cta-glow shimmer-bar mt-7 flex items-center justify-center gap-2.5 rounded-full bg-gradient-to-r from-[#C9A961] via-[#E6D4A7] to-[#C9A961] px-8 py-4 text-xs font-medium tracking-[0.2em] text-[#2A1A1E] uppercase transition duration-200 hover:brightness-105 active:scale-95"
-                >
-                  <span>Começar minha prévia</span>
-                  <span class="text-sm">✦</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => fileInputRef?.click()}
-                  class="mt-3.5 text-xs font-light tracking-widest text-[#E6D4A7]/80 underline decoration-[#C9A961]/40 underline-offset-4 transition hover:text-[#FBF7F4]"
-                >
-                  ou testar com uma foto da galeria
-                </button>
               </div>
 
-              {/* LGPD footer */}
-              <div class="relative z-10 max-w-xs text-[10px] leading-relaxed font-light text-[#FBF7F4]/55">
-                <p>Sua foto é usada apenas para esta lembrança e removida automaticamente em até 24h (LGPD).</p>
+              {/* 2 GIANT KIOSK BUTTONS in comfortable lower reach zone */}
+              <div class="relative z-10 flex w-full max-w-sm flex-col gap-3.5">
+                <button
+                  type="button"
+                  onClick={() => startSession(3)}
+                  class="cta-glow shimmer-bar flex min-h-[76px] w-full items-center justify-between rounded-2xl bg-gradient-to-r from-[#C9A961] via-[#E6D4A7] to-[#C9A961] px-6 py-4 text-left text-[#2A1A1E] transition duration-200 hover:brightness-105 active:scale-[0.97]"
+                >
+                  <div>
+                    <span class="block text-base font-semibold tracking-[0.14em] uppercase">
+                      Ensaio 3 Poses ✦
+                    </span>
+                    <span class="mt-0.5 block text-xs font-normal text-[#3F1A20]/85">
+                      Frente · De lado · Costas + Carrossel
+                    </span>
+                  </div>
+                  <span class="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[#3F1A20]/15 text-xl">
+                    📸
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => startSession(1)}
+                  class="flex min-h-[64px] w-full items-center justify-between rounded-2xl border border-[#E6D4A7]/45 bg-[#2A1A1E]/65 px-6 py-3.5 text-left text-[#FBF7F4] backdrop-blur-md transition hover:border-[#E6D4A7] active:scale-[0.97]"
+                >
+                  <div>
+                    <span class="block text-sm font-medium tracking-[0.16em] uppercase">
+                      1 Foto Rápida
+                    </span>
+                    <span class="mt-0.5 block text-xs font-light text-[#F4D4DC]/80">
+                      Retrato único de gala
+                    </span>
+                  </div>
+                  <span class="text-lg text-[#E6D4A7]">→</span>
+                </button>
+
+                <p class="mt-1 text-[10px] font-light text-[#FBF7F4]/50">
+                  Privacidade LGPD: suas fotos são removidas automaticamente em até 24h.
+                </p>
               </div>
             </div>
           </Show>
 
           {/* =========================================================
-              STAGE 2 & 3: LIVE MIRROR + ROSE-BLOOMING 3-2-1 TIMER
+              STAGE 2, 3 & 3B: MIRROR + ROSE TIMER + AUTO POSE INTERLUDE
               ========================================================= */}
-          <Show when={stage() === 'mirror' || stage() === 'countdown'}>
+          <Show when={stage() === 'mirror' || stage() === 'countdown' || stage() === 'between'}>
             <div class="stage-enter relative flex h-full w-full flex-col bg-[#16080b]">
               <video
                 ref={videoRef}
@@ -509,13 +669,49 @@ export default function TotemApp() {
                 }}
               />
 
-              {/* Subtle Studio Viewfinder Corners + top rose emblem */}
+              {/* Gold studio viewfinder corners */}
               <div class="pointer-events-none absolute inset-4 z-10">
-                <span class="absolute top-0 left-0 h-7 w-7 border-t-2 border-l-2 border-[#E6D4A7]/75" />
-                <span class="absolute top-0 right-0 h-7 w-7 border-t-2 border-r-2 border-[#E6D4A7]/75" />
-                <span class="absolute bottom-0 left-0 h-7 w-7 border-b-2 border-l-2 border-[#E6D4A7]/75" />
-                <span class="absolute bottom-0 right-0 h-7 w-7 border-b-2 border-r-2 border-[#E6D4A7]/75" />
+                <span class="absolute top-0 left-0 h-8 w-8 border-t-2 border-l-2 border-[#E6D4A7]/75" />
+                <span class="absolute top-0 right-0 h-8 w-8 border-t-2 border-r-2 border-[#E6D4A7]/75" />
+                <span class="absolute bottom-0 left-0 h-8 w-8 border-b-2 border-l-2 border-[#E6D4A7]/75" />
+                <span class="absolute bottom-0 right-0 h-8 w-8 border-b-2 border-r-2 border-[#E6D4A7]/75" />
               </div>
+
+              {/* Top 3-Pose Progress Indicator (visible during 3-pose session) */}
+              <Show when={sessionMode() === 3 && !cameraError()}>
+                <div class="pointer-events-none absolute inset-x-0 top-16 z-20 flex flex-col items-center gap-2">
+                  <div class="flex items-center gap-2.5 rounded-full border border-[#E6D4A7]/35 bg-[#2A1A1E]/75 px-4 py-1.5 backdrop-blur-md">
+                    <For each={[0, 1, 2]}>
+                      {(idx) => (
+                        <div class="flex items-center gap-1.5">
+                          <div
+                            class="flex h-7 w-7 items-center justify-center overflow-hidden rounded-full border text-[11px] font-medium transition"
+                            classList={{
+                              'border-[#E6D4A7] bg-[#C9A961] text-[#2A1A1E]':
+                                idx < liveThumbs().length,
+                              'border-[#E9A8B8] bg-[#E9A8B8]/30 text-[#FBF7F4] scale-110':
+                                idx === currentPoseIdx() && idx >= liveThumbs().length,
+                              'border-[#FBF7F4]/25 bg-transparent text-[#FBF7F4]/50':
+                                idx > currentPoseIdx(),
+                            }}
+                          >
+                            <Show when={liveThumbs()[idx]} fallback={<span>{idx + 1}</span>}>
+                              <img
+                                src={liveThumbs()[idx]}
+                                alt=""
+                                class="h-full w-full object-cover"
+                              />
+                            </Show>
+                          </div>
+                          <Show when={idx < 2}>
+                            <span class="h-px w-3 bg-[#E6D4A7]/35" />
+                          </Show>
+                        </div>
+                      )}
+                    </For>
+                  </div>
+                </div>
+              </Show>
 
               {/* Camera Error / Fallback */}
               <Show when={cameraError()}>
@@ -527,86 +723,60 @@ export default function TotemApp() {
                   />
                   <h2 class="font-serif text-3xl font-light text-[#FBF7F4]">Câmera indisponível</h2>
                   <p class="mt-2 max-w-xs text-sm font-light text-[#F4D4DC]/85">{cameraError()}</p>
-                  <div class="mt-6 flex flex-col gap-3">
+                  <div class="mt-6 flex w-full max-w-xs flex-col gap-3">
                     <button
                       type="button"
                       onClick={() => startCamera(facingMode())}
-                      class="rounded-full border border-[#C9A961] px-6 py-3 text-xs font-normal tracking-[0.18em] text-[#E6D4A7] uppercase"
+                      class="min-h-[54px] rounded-full border border-[#C9A961] px-6 text-xs font-medium tracking-[0.18em] text-[#E6D4A7] uppercase"
                     >
                       Tentar novamente
                     </button>
                     <button
                       type="button"
                       onClick={() => fileInputRef?.click()}
-                      class="rounded-full bg-[#C9A961] px-6 py-3 text-xs font-medium tracking-[0.18em] text-[#2A1A1E] uppercase"
+                      class="min-h-[54px] rounded-full bg-gradient-to-r from-[#C9A961] via-[#E6D4A7] to-[#C9A961] px-6 text-xs font-semibold tracking-[0.18em] text-[#2A1A1E] uppercase"
                     >
-                      Escolher foto da galeria
+                      Testar com foto da galeria
                     </button>
                   </div>
                 </div>
               </Show>
 
-              {/* MIRROR CONTROLS */}
+              {/* MIRROR STAGE: 1 Giant Clear CTA */}
               <Show when={stage() === 'mirror' && !cameraError()}>
-                <div class="pointer-events-none absolute inset-x-0 bottom-0 z-20 flex flex-col items-center bg-gradient-to-t from-[#2A1A1E]/95 via-[#2A1A1E]/60 to-transparent px-5 pt-14 pb-6">
-                  <p class="mb-4 inline-flex items-center gap-2 rounded-full border border-[#E6D4A7]/30 bg-[#2A1A1E]/65 px-4 py-1.5 text-xs font-light tracking-wider text-[#FBF7F4]/90 backdrop-blur-md">
-                    <img src={asset('/logo/tulipa-mark-160.webp')} alt="" class="h-4 w-auto" />
-                    <span>Enquadre o vestido e toque para começar</span>
+                <div class="pointer-events-none absolute inset-x-0 bottom-0 z-20 flex flex-col items-center bg-gradient-to-t from-[#2A1A1E]/95 via-[#2A1A1E]/65 to-transparent px-6 pt-16 pb-8 text-center">
+                  <p class="font-serif text-2xl font-light text-[#FBF7F4]">
+                    {sessionMode() === 3
+                      ? 'Prepare suas 3 poses!'
+                      : 'Posicione-se em frente ao espelho'}
                   </p>
-
-                  <div class="pointer-events-auto flex w-full max-w-xs items-center justify-between">
-                    <button
-                      type="button"
-                      onClick={() => setTimerSeconds((t) => (t === 3 ? 5 : 3))}
-                      class="flex h-12 w-12 flex-col items-center justify-center rounded-full border border-[#FBF7F4]/25 bg-[#2A1A1E]/75 text-[#FBF7F4] backdrop-blur-md transition active:scale-95"
-                      title="Tempo da contagem"
-                    >
-                      <span class="text-sm font-medium leading-none">{timerSeconds()}s</span>
-                      <span class="mt-0.5 text-[9px] tracking-wider text-[#E6D4A7] uppercase">timer</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      disabled={!cameraReady()}
-                      onClick={triggerCaptureFlow}
-                      class="cta-glow flex h-20 w-20 items-center justify-center rounded-full border-[3px] border-[#E6D4A7] bg-gradient-to-br from-[#E9A8B8] via-[#C9A961] to-[#A88845] p-1.5 shadow-2xl transition active:scale-90 disabled:opacity-50"
-                      aria-label="Tirar foto"
-                    >
-                      <span class="flex h-full w-full items-center justify-center rounded-full border border-[#FBF7F4]/70 bg-[#FBF7F4]/15 text-[11px] font-medium tracking-[0.18em] text-[#2A1A1E] uppercase">
-                        FOTO
-                      </span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={handleToggleCamera}
-                      class="flex h-12 w-12 items-center justify-center rounded-full border border-[#FBF7F4]/25 bg-[#2A1A1E]/75 text-base text-[#FBF7F4] backdrop-blur-md transition active:scale-95"
-                      title="Trocar câmera"
-                    >
-                      🔄
-                    </button>
-                  </div>
+                  <p class="mt-1 mb-5 text-xs font-light text-[#F4D4DC]/85">
+                    {sessionMode() === 3
+                      ? 'Frente, de lado e costas — tudo automático após o toque ✨'
+                      : 'Dê um passinho para trás e mostre o vestido ✨'}
+                  </p>
 
                   <button
                     type="button"
-                    onClick={() => fileInputRef?.click()}
-                    class="pointer-events-auto mt-3.5 text-[11px] font-light tracking-widest text-[#E6D4A7]/85 uppercase underline underline-offset-4"
+                    disabled={!cameraReady()}
+                    onClick={beginPoseSequence}
+                    class="cta-glow shimmer-bar pointer-events-auto flex min-h-[68px] w-full max-w-xs items-center justify-center gap-3 rounded-full bg-gradient-to-r from-[#C9A961] via-[#E6D4A7] to-[#C9A961] px-8 text-sm font-semibold tracking-[0.2em] text-[#2A1A1E] uppercase shadow-2xl transition active:scale-95 disabled:opacity-50"
                   >
-                    Usar foto da galeria
+                    <span>Começar agora</span>
+                    <span class="text-base">✦</span>
                   </button>
                 </div>
               </Show>
 
-              {/* VIBRANT ROSE-BLOOMING 3, 2, 1 COUNTDOWN */}
+              {/* ROSE-BLOOMING 3, 2, 1 COUNTDOWN */}
               <Show when={stage() === 'countdown'}>
                 <div class="pointer-events-none absolute inset-0 z-20 flex flex-col items-center justify-center overflow-hidden bg-radial from-transparent via-[#3F1A20]/25 to-[#3F1A20]/70">
-                  {/* Floating rising brand roses on sides */}
                   <For each={FLOATING_ROSES}>
                     {(rose) => (
                       <img
                         src={asset('/logo/tulipa-mark-160.webp')}
                         alt=""
-                        class={`rose-float absolute w-auto opacity-70 drop-shadow-[0_4px_14px_rgba(233,168,184,0.65)] ${rose.size}`}
+                        class={`rose-float absolute w-auto opacity-75 drop-shadow-[0_4px_14px_rgba(233,168,184,0.65)] ${rose.size}`}
                         style={{
                           left: rose.left,
                           bottom: rose.bottom,
@@ -617,11 +787,16 @@ export default function TotemApp() {
                     )}
                   </For>
 
+                  <Show when={sessionMode() === 3}>
+                    <span class="mb-4 rounded-full border border-[#E6D4A7]/45 bg-[#3F1A20]/80 px-5 py-1.5 text-xs font-medium tracking-[0.2em] text-[#E6D4A7] uppercase backdrop-blur-md">
+                      {POSE_GUIDES[currentPoseIdx()]?.stepTitle}
+                    </span>
+                  </Show>
+
                   <For each={[countdownVal()]}>
                     {(num) => (
                       <div class="flex flex-col items-center">
                         <div class="relative flex h-64 w-64 items-center justify-center">
-                          {/* Radiant rose + gold glow aura */}
                           <div class="absolute inset-4 rounded-full bg-gradient-to-tr from-[#E9A8B8]/40 via-[#C9A961]/30 to-[#F4D4DC]/20 blur-2xl" />
 
                           {/* Orbiting crown of 6 official Rosa Charmosa roses */}
@@ -637,22 +812,25 @@ export default function TotemApp() {
                                   <img
                                     src={asset('/logo/tulipa-mark-160.webp')}
                                     alt=""
-                                    class="h-8 w-auto drop-shadow-[0_2px_10px_rgba(233,168,184,0.8)]"
+                                    class="h-8 w-auto drop-shadow-[0_2px_10px_rgba(233,168,184,0.85)]"
                                   />
                                 </div>
                               )}
                             </For>
                           </div>
 
-                          {/* Blooming center rose watermark behind the number */}
+                          {/* Blooming rose behind numeral */}
                           <img
                             src={asset('/logo/tulipa-mark-160.webp')}
                             alt=""
                             class="rose-bloom-bg absolute h-36 w-auto drop-shadow-[0_0_24px_rgba(233,168,184,0.55)]"
                           />
 
-                          {/* Animated SVG gold/rose ring */}
-                          <svg class="absolute inset-4 h-[calc(100%-2rem)] w-[calc(100%-2rem)] -rotate-90" viewBox="0 0 200 200">
+                          {/* Sweeping gold/rose ring */}
+                          <svg
+                            class="absolute inset-4 h-[calc(100%-2rem)] w-[calc(100%-2rem)] -rotate-90"
+                            viewBox="0 0 200 200"
+                          >
                             <defs>
                               <linearGradient id="rc-ring-grad" x1="0%" y1="0%" x2="100%" y2="100%">
                                 <stop offset="0%" stop-color="#E9A8B8" />
@@ -680,131 +858,157 @@ export default function TotemApp() {
                             />
                           </svg>
 
-                          {/* Giant Cormorant Garamond editorial numeral */}
                           <span class="countdown-num relative z-10 font-serif text-[7.8rem] leading-none font-light text-[#FBF7F4] drop-shadow-[0_10px_28px_rgba(42,26,30,0.85)]">
                             {num}
                           </span>
                         </div>
 
-                        <p class="caption-rise mt-5 inline-flex items-center gap-2 rounded-full border border-[#E6D4A7]/45 bg-[#3F1A20]/85 px-6 py-2 font-serif text-2xl font-light italic text-[#FBF7F4] shadow-xl backdrop-blur-md">
-                          <span>{COUNTDOWN_COPY[num] ?? 'Sorria, Charmosa! ✨'}</span>
+                        <p class="caption-rise mt-5 rounded-full border border-[#E6D4A7]/45 bg-[#3F1A20]/85 px-6 py-2 font-serif text-2xl font-light italic text-[#FBF7F4] shadow-xl backdrop-blur-md">
+                          {COUNTDOWN_COPY[num] ?? 'Sorria, Charmosa! ✨'}
                         </p>
                       </div>
                     )}
                   </For>
                 </div>
               </Show>
+
+              {/* HANDS-FREE BREATHER BETWEEN POSES (2.7s) */}
+              <Show when={stage() === 'between'}>
+                <div class="pointer-events-none absolute inset-0 z-20 flex flex-col items-center justify-center bg-[#3F1A20]/65 px-7 text-center backdrop-blur-[3px]">
+                  <div class="caption-rise flex flex-col items-center rounded-3xl border border-[#E6D4A7]/50 bg-[#2A1A1E]/85 px-7 py-7 shadow-2xl">
+                    <img
+                      src={asset('/logo/tulipa-mark-160.webp')}
+                      alt=""
+                      class="mb-3 h-14 w-auto drop-shadow-[0_4px_16px_rgba(233,168,184,0.6)]"
+                    />
+                    <p class="font-serif text-4xl font-light italic text-[#E9A8B8]">
+                      {POSE_GUIDES[currentPoseIdx()]?.interludeHeadline}
+                    </p>
+                    <p class="mt-2 max-w-[260px] text-base leading-snug font-normal text-[#FBF7F4]">
+                      {POSE_GUIDES[currentPoseIdx()]?.interludeSub}
+                    </p>
+                  </div>
+                </div>
+              </Show>
             </div>
           </Show>
 
           {/* =========================================================
-              STAGE 4: REVEAL & PERSONALIZATION (ZERO HIDDEN CARDS!)
+              STAGE 4: BIG CAROUSEL REVIEW + 3 BIG FRAME BUTTONS
               ========================================================= */}
           <Show when={stage() === 'review'}>
-            <div class="stage-enter relative flex h-full w-full flex-col justify-between bg-gradient-to-b from-[#3F1A20] via-[#2F1318] to-[#230E12] px-3.5 pt-13 pb-4">
-              {/* Photo Reveal Viewport — shrinks gracefully so ALL cards below fit cleanly */}
-              <div class="relative flex min-h-0 flex-1 items-center justify-center py-1.5">
-                <div class="photo-reveal shimmer-bar relative aspect-[9/16] h-full max-h-full max-w-full overflow-hidden rounded-2xl border border-[#C9A961]/50 shadow-[0_16px_44px_rgba(0,0,0,0.62)]">
-                  <Show when={framedDataUrl()}>
+            <div class="stage-enter relative flex h-full w-full flex-col justify-between bg-gradient-to-b from-[#3F1A20] via-[#2F1318] to-[#230E12] px-4 pt-15 pb-5">
+              {/* Carousel Photo Stage (touch swipe + big ‹ › arrows) */}
+              <div
+                class="relative flex min-h-0 flex-1 items-center justify-center py-1"
+                onTouchStart={(e) => {
+                  touchStartX = e.touches[0]?.clientX ?? 0;
+                }}
+                onTouchEnd={(e) => {
+                  const endX = e.changedTouches[0]?.clientX ?? 0;
+                  const diff = endX - touchStartX;
+                  if (Math.abs(diff) > 40) stepSlide(diff < 0 ? 1 : -1);
+                }}
+              >
+                {/* Left Arrow (3-pose carousel) */}
+                <Show when={carouselSlides().length > 1}>
+                  <button
+                    type="button"
+                    aria-label="Foto anterior"
+                    onClick={() => stepSlide(-1)}
+                    class="absolute left-1 z-20 flex h-13 w-13 items-center justify-center rounded-full border border-[#E6D4A7]/45 bg-[#2A1A1E]/80 text-2xl text-[#FBF7F4] shadow-lg backdrop-blur-md transition active:scale-90"
+                  >
+                    ‹
+                  </button>
+                </Show>
+
+                <div class="photo-reveal shimmer-bar relative aspect-[9/16] h-full max-h-full max-w-full overflow-hidden rounded-2xl border border-[#C9A961]/55 shadow-[0_18px_48px_rgba(0,0,0,0.65)]">
+                  <Show when={activeImageUrl()}>
                     <img
-                      src={framedDataUrl()}
-                      alt="Sua prévia da festa"
+                      src={activeImageUrl()}
+                      alt="Prévia do seu ensaio"
                       class="h-full w-full object-contain"
                     />
                   </Show>
                 </div>
+
+                {/* Right Arrow (3-pose carousel) */}
+                <Show when={carouselSlides().length > 1}>
+                  <button
+                    type="button"
+                    aria-label="Próxima foto"
+                    onClick={() => stepSlide(1)}
+                    class="absolute right-1 z-20 flex h-13 w-13 items-center justify-center rounded-full border border-[#E6D4A7]/45 bg-[#2A1A1E]/80 text-2xl text-[#FBF7F4] shadow-lg backdrop-blur-md transition active:scale-90"
+                  >
+                    ›
+                  </button>
+                </Show>
               </div>
 
-              {/* Personalization Panel — ALL 4 frames + ALL 3 lights + ALL occasions visible! */}
-              <div class="mt-2 flex shrink-0 flex-col gap-2">
-                {/* 4 Molduras in a clean 2x2 grid (nothing clipped/hidden) */}
-                <div class="grid grid-cols-2 gap-1.5">
+              {/* Bottom Controls — Clean, Spacious, Big Touch Targets */}
+              <div class="mt-2.5 flex shrink-0 flex-col gap-3">
+                {/* Carousel Slide Selector (only in 3-pose mode) */}
+                <Show when={carouselSlides().length > 1}>
+                  <div class="grid grid-cols-4 gap-1.5">
+                    <For each={carouselSlides()}>
+                      {(slide, i) => (
+                        <button
+                          type="button"
+                          onClick={() => setActiveSlide(i())}
+                          class="min-h-[42px] rounded-xl border text-xs font-medium tracking-wide transition active:scale-95"
+                          classList={{
+                            'border-[#E9A8B8] bg-[#E9A8B8]/25 text-[#FBF7F4]':
+                              activeSlide() === i(),
+                            'border-[#FBF7F4]/15 bg-[#2A1A1E]/60 text-[#FBF7F4]/70':
+                              activeSlide() !== i(),
+                          }}
+                        >
+                          {slide.label}
+                        </button>
+                      )}
+                    </For>
+                  </div>
+                </Show>
+
+                {/* 3 BIG Frame Style Buttons (Zero filters, zero occasion noise) */}
+                <div class="grid grid-cols-3 gap-2">
                   <For each={FRAMES}>
                     {(frame) => (
                       <button
                         type="button"
                         onClick={() => setSelectedFrame(frame.id)}
-                        class="flex items-center justify-between rounded-xl border px-3 py-1.5 text-left transition active:scale-[0.98]"
+                        class="flex min-h-[54px] flex-col items-center justify-center rounded-2xl border px-2 py-2 text-center transition active:scale-95"
                         classList={{
-                          'border-[#E6D4A7] bg-[#C9A961]/22 text-[#FBF7F4] shadow-[0_0_0_1px_rgba(230,212,167,0.3)]':
+                          'border-[#E6D4A7] bg-[#C9A961]/25 text-[#FBF7F4] shadow-[0_0_0_1px_rgba(230,212,167,0.35)]':
                             selectedFrame() === frame.id,
-                          'border-[#FBF7F4]/14 bg-[#2A1A1E]/65 text-[#FBF7F4]/80':
+                          'border-[#FBF7F4]/15 bg-[#2A1A1E]/65 text-[#FBF7F4]/75':
                             selectedFrame() !== frame.id,
                         }}
                       >
-                        <div class="min-w-0">
-                          <span class="block truncate text-[11px] font-medium tracking-wide">
-                            {frame.label}
-                          </span>
-                          <span class="block truncate text-[9px] font-light text-[#E6D4A7]/75">
-                            {frame.subtitle}
-                          </span>
-                        </div>
-                        <Show when={selectedFrame() === frame.id}>
-                          <span class="ml-1 text-[10px] text-[#E6D4A7]">✦</span>
-                        </Show>
+                        <span class="text-xs font-medium tracking-wide">{frame.label}</span>
+                        <span class="text-[10px] font-light text-[#E6D4A7]/80">
+                          {frame.subtitle}
+                        </span>
                       </button>
                     )}
                   </For>
                 </div>
 
-                {/* 3 Lighting Filters in 3-column grid */}
-                <div class="grid grid-cols-3 gap-1.5">
-                  <For each={FILTERS}>
-                    {(flt) => (
-                      <button
-                        type="button"
-                        onClick={() => setSelectedFilter(flt.id)}
-                        class="rounded-full border py-1 text-center text-[10px] font-normal tracking-wide transition"
-                        classList={{
-                          'border-[#E9A8B8] bg-[#E9A8B8]/22 text-[#FBF7F4]':
-                            selectedFilter() === flt.id,
-                          'border-[#FBF7F4]/14 bg-[#2A1A1E]/50 text-[#FBF7F4]/70':
-                            selectedFilter() !== flt.id,
-                        }}
-                      >
-                        {flt.label}
-                      </button>
-                    )}
-                  </For>
-                </div>
-
-                {/* Occasion Tags — wrapped cleanly, zero hidden overflow */}
-                <div class="flex flex-wrap justify-center gap-1">
-                  <For each={OCCASIONS}>
-                    {(occ) => (
-                      <button
-                        type="button"
-                        onClick={() => setSelectedOccasion(occ)}
-                        class="rounded-full border px-2.5 py-0.5 text-[10px] font-light transition"
-                        classList={{
-                          'border-[#C9A961] bg-[#C9A961]/25 font-normal text-[#E6D4A7]':
-                            selectedOccasion() === occ,
-                          'border-[#FBF7F4]/12 bg-transparent text-[#FBF7F4]/68':
-                            selectedOccasion() !== occ,
-                        }}
-                      >
-                        {occ}
-                      </button>
-                    )}
-                  </For>
-                </div>
-
-                {/* Primary Actions */}
-                <div class="mt-0.5 grid grid-cols-5 gap-2">
+                {/* 2 BIG Primary Actions */}
+                <div class="grid grid-cols-5 gap-2.5">
                   <button
                     type="button"
                     onClick={handleRetake}
-                    class="col-span-2 rounded-full border border-[#FBF7F4]/25 bg-[#2A1A1E]/80 py-3 text-[11px] font-normal tracking-[0.14em] text-[#FBF7F4] uppercase transition active:scale-95"
+                    class="col-span-2 min-h-[58px] rounded-full border border-[#FBF7F4]/30 bg-[#2A1A1E]/80 text-xs font-medium tracking-[0.14em] text-[#FBF7F4] uppercase transition active:scale-95"
                   >
-                    Tirar outra
+                    Refazer
                   </button>
                   <button
                     type="button"
                     onClick={goToDeliver}
-                    class="col-span-3 rounded-full bg-gradient-to-r from-[#C9A961] via-[#E6D4A7] to-[#C9A961] py-3 text-[11px] font-medium tracking-[0.16em] text-[#2A1A1E] uppercase shadow-lg transition active:scale-95"
+                    class="cta-glow shimmer-bar col-span-3 min-h-[58px] rounded-full bg-gradient-to-r from-[#C9A961] via-[#E6D4A7] to-[#C9A961] text-xs font-semibold tracking-[0.16em] text-[#2A1A1E] uppercase shadow-xl transition active:scale-95"
                   >
-                    Gerar QR Code ✦
+                    Pegar no Celular ✦
                   </button>
                 </div>
               </div>
@@ -812,51 +1016,40 @@ export default function TotemApp() {
           </Show>
 
           {/* =========================================================
-              STAGE 5: DELIVERY — REAL SCANNABLE QR CODE + PRINT + SHARE
+              STAGE 5: DELIVERY — GIANT SCANNABLE QR CODE + BIG BUTTONS
               ========================================================= */}
           <Show when={stage() === 'deliver'}>
-            <div class="stage-enter relative flex h-full w-full flex-col justify-between bg-gradient-to-b from-[#3F1A20] via-[#2C1116] to-[#1D0B0E] px-4 pt-13 pb-4 text-center">
-              {/* Header */}
+            <div class="stage-enter relative flex h-full w-full flex-col justify-between bg-gradient-to-b from-[#3F1A20] via-[#2C1116] to-[#1D0B0E] px-5 pt-16 pb-5 text-center">
               <div class="shrink-0">
-                <h2 class="font-serif text-[1.75rem] leading-tight font-light text-[#FBF7F4]">
+                <h2 class="font-serif text-[2rem] leading-tight font-light text-[#FBF7F4]">
                   Ficou <span class="italic text-[#E9A8B8]">deslumbrante</span>, Charmosa!
                 </h2>
-                <p class="mt-0.5 text-[11px] font-light text-[#F4D4DC]/85">
-                  Escaneie o QR Code com seu celular para pegar a foto ou imprima agora.
+                <p class="mt-1 text-xs font-light text-[#F4D4DC]/85">
+                  {sessionMode() === 3
+                    ? 'Escaneie o QR Code para levar o carrossel das 3 poses + a montagem 3 em 1.'
+                    : 'Aponte a câmera do seu celular para salvar sua foto agora.'}
                 </p>
               </div>
 
-              {/* Balanced 2-Column Center: Framed Photo (Left) + Official Scannable QR Card (Right) */}
-              <div class="my-2.5 grid min-h-0 flex-1 grid-cols-2 items-center gap-3">
-                {/* Left: Photo Preview */}
-                <div class="flex h-full min-h-0 items-center justify-center">
-                  <div class="relative aspect-[9/16] h-full max-h-full max-w-full overflow-hidden rounded-xl border border-[#C9A961]/55 shadow-[0_14px_40px_rgba(0,0,0,0.65)]">
-                    <Show when={framedDataUrl()}>
-                      <img
-                        src={framedDataUrl()}
-                        alt="Foto pronta Rosa Charmosa"
-                        class="h-full w-full object-contain"
-                      />
-                    </Show>
+              {/* Prominent QR Card (readable from 1m on a store totem) */}
+              <div class="my-3 flex min-h-0 flex-1 flex-col items-center justify-center">
+                <div class="flex w-full max-w-[290px] flex-col items-center rounded-3xl border-2 border-[#C9A961]/70 bg-[#FBF7F4] p-4 text-[#2A1A1E] shadow-[0_22px_60px_rgba(0,0,0,0.6)]">
+                  <div class="flex items-center gap-2">
+                    <img
+                      src={asset('/logo/tulipa-mark-160.webp')}
+                      alt="Rosa Charmosa"
+                      class="h-7 w-auto"
+                    />
+                    <span class="font-serif text-xl font-medium text-[#5F2A33]">
+                      Aponte sua câmera
+                    </span>
                   </div>
-                </div>
 
-                {/* Right: Scannable QR Code Card (Totem -> Customer's Phone) */}
-                <div class="flex flex-col items-center justify-center rounded-2xl border border-[#C9A961]/60 bg-[#FBF7F4] p-3 text-[#2A1A1E] shadow-[0_16px_42px_rgba(0,0,0,0.55)]">
-                  <img
-                    src={asset('/logo/tulipa-mark-160.webp')}
-                    alt="Rosa Charmosa"
-                    class="mb-1 h-7 w-auto"
-                  />
-                  <p class="font-serif text-base leading-tight font-medium text-[#5F2A33]">
-                    Leve no celular
-                  </p>
-
-                  <div class="my-2 flex aspect-square w-full max-w-[164px] items-center justify-center rounded-xl border border-[#C9A961]/35 bg-[#FBF7F4] p-1.5">
+                  <div class="my-2.5 flex aspect-square w-full max-w-[205px] items-center justify-center rounded-2xl border border-[#C9A961]/35 bg-[#FBF7F4] p-2">
                     <Show
                       when={!qrLoading() && qrDelivery()?.qrDataUrl}
                       fallback={
-                        <span class="text-[11px] text-[#5A4248]">Gerando QR...</span>
+                        <span class="text-xs text-[#5A4248]">Preparando QR Code...</span>
                       }
                     >
                       <img
@@ -867,70 +1060,148 @@ export default function TotemApp() {
                     </Show>
                   </div>
 
-                  <p class="text-[10px] leading-snug font-normal text-[#5A4248]">
-                    Aponte a câmera do celular para abrir sua foto
-                  </p>
-
                   <Show when={qrDelivery()}>
                     <a
                       href={qrDelivery()!.pickupUrl}
                       target="_blank"
                       rel="noopener"
-                      class="mt-1.5 text-[9px] font-medium tracking-wider text-[#5F2A33] uppercase underline underline-offset-2"
+                      class="text-[11px] font-medium tracking-wider text-[#5F2A33] uppercase underline underline-offset-4"
                     >
-                      {qrDelivery()!.mode === 'cloud' ? 'Link ativo (24h LGPD)' : 'Ver tela do celular ↗'}
+                      {qrDelivery()!.mode === 'cloud'
+                        ? 'Disponível por 24h (LGPD)'
+                        : 'Abrir página do celular ↗'}
                     </a>
                   </Show>
                 </div>
               </div>
 
-              {/* Action Buttons */}
-              <div class="flex shrink-0 flex-col gap-2">
+              {/* 2 GIANT Primary Actions + subtle links */}
+              <div class="flex shrink-0 flex-col gap-2.5">
                 <Show when={shareStatus()}>
-                  <p class="text-[11px] font-normal text-[#E6D4A7]">{shareStatus()}</p>
+                  <p class="text-xs font-normal text-[#E6D4A7]">{shareStatus()}</p>
                 </Show>
 
-                <div class="grid grid-cols-2 gap-2">
+                <div class="grid grid-cols-2 gap-2.5">
                   <button
                     type="button"
                     onClick={handlePrint}
-                    class="cta-glow shimmer-bar rounded-full bg-gradient-to-r from-[#C9A961] via-[#E6D4A7] to-[#C9A961] py-3 text-[11px] font-medium tracking-[0.14em] text-[#2A1A1E] uppercase transition active:scale-95"
+                    class="cta-glow shimmer-bar min-h-[58px] rounded-full bg-gradient-to-r from-[#C9A961] via-[#E6D4A7] to-[#C9A961] px-4 text-xs font-semibold tracking-[0.14em] text-[#2A1A1E] uppercase transition active:scale-95"
                   >
-                    🖨 Imprimir foto
+                    🖨 Imprimir
                   </button>
                   <button
                     type="button"
-                    onClick={handleSaveOrShare}
-                    class="rounded-full border border-[#E6D4A7]/50 bg-[#2A1A1E]/80 py-3 text-[11px] font-normal tracking-[0.12em] text-[#E6D4A7] uppercase transition active:scale-95"
+                    onClick={resetSession}
+                    class="min-h-[58px] rounded-full border border-[#E6D4A7]/50 bg-[#2A1A1E]/85 px-4 text-xs font-medium tracking-[0.14em] text-[#FBF7F4] uppercase transition active:scale-95"
                   >
-                    Salvar aqui ✨
+                    Nova Cliente
                   </button>
                 </div>
 
-                <div class="grid grid-cols-2 gap-2">
+                <div class="flex items-center justify-between pt-1 text-[11px] font-light text-[#FBF7F4]/65">
+                  <div class="flex items-center gap-3">
+                    <button
+                      type="button"
+                      onClick={() => setStage('review')}
+                      class="underline underline-offset-4 hover:text-[#FBF7F4]"
+                    >
+                      Voltar às fotos
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleSaveOrShare}
+                      class="underline underline-offset-4 hover:text-[#FBF7F4]"
+                    >
+                      Salvar aqui
+                    </button>
+                  </div>
+                  <span>Reinicia em {idleSeconds()}s</span>
+                </div>
+              </div>
+            </div>
+          </Show>
+
+          {/* =========================================================
+              DISCREET STORE SETTINGS MODAL (Staff / Testing only)
+              ========================================================= */}
+          <Show when={showSettings()}>
+            <div
+              class="absolute inset-0 z-50 flex items-end justify-center bg-black/70 p-4 backdrop-blur-sm sm:items-center"
+              onClick={() => setShowSettings(false)}
+            >
+              <div
+                class="w-full max-w-sm rounded-3xl border border-[#C9A961]/40 bg-[#2A1A1E] p-5 text-left text-[#FBF7F4] shadow-2xl"
+                onClick={(e) => e.stopPropagation()}
+              >
+                <div class="flex items-center justify-between border-b border-[#FBF7F4]/10 pb-3">
+                  <div>
+                    <h3 class="font-serif text-2xl font-light text-[#FBF7F4]">
+                      Ajustes do Totem
+                    </h3>
+                    <p class="text-[11px] font-light text-[#E6D4A7]/75">
+                      Menu discreto para a equipe da loja e testes
+                    </p>
+                  </div>
                   <button
                     type="button"
-                    onClick={() => setStage('review')}
-                    class="rounded-full border border-[#FBF7F4]/20 bg-[#2A1A1E]/55 py-2.5 text-[10px] font-normal tracking-[0.14em] text-[#FBF7F4] uppercase transition active:scale-95"
+                    onClick={() => setShowSettings(false)}
+                    class="flex h-9 w-9 items-center justify-center rounded-full bg-[#FBF7F4]/10 text-sm"
                   >
-                    Trocar moldura
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleRetake}
-                    class="rounded-full border border-[#FBF7F4]/20 bg-[#2A1A1E]/55 py-2.5 text-[10px] font-normal tracking-[0.14em] text-[#FBF7F4] uppercase transition active:scale-95"
-                  >
-                    Nova foto
+                    ✕
                   </button>
                 </div>
 
-                <div class="flex items-center justify-between pt-0.5 text-[10px] font-light text-[#FBF7F4]/55">
-                  <span>
-                    {qrDelivery()?.mode === 'cloud'
-                      ? 'LGPD: expira em 24h'
-                      : 'Preview estático · conecte Cloudflare R2 p/ foto real no QR'}
-                  </span>
-                  <span class="shrink-0 pl-2">Reinicia em {idleSeconds()}s</span>
+                <div class="mt-4 flex flex-col gap-3 text-sm">
+                  <button
+                    type="button"
+                    onClick={() => setMuted((m) => !m)}
+                    class="flex min-h-[48px] items-center justify-between rounded-xl border border-[#FBF7F4]/15 bg-[#3F1A20]/60 px-4"
+                  >
+                    <span>Efeitos sonoros</span>
+                    <span class="text-xs font-medium text-[#E6D4A7]">
+                      {muted() ? '🔇 Desligado' : '🔊 Ligado'}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setTimerSeconds((t) => (t === 3 ? 5 : 3))}
+                    class="flex min-h-[48px] items-center justify-between rounded-xl border border-[#FBF7F4]/15 bg-[#3F1A20]/60 px-4"
+                  >
+                    <span>Tempo da contagem</span>
+                    <span class="text-xs font-medium text-[#E6D4A7]">{timerSeconds()} segundos</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={handleToggleCamera}
+                    class="flex min-h-[48px] items-center justify-between rounded-xl border border-[#FBF7F4]/15 bg-[#3F1A20]/60 px-4"
+                  >
+                    <span>Câmera ativa</span>
+                    <span class="text-xs font-medium text-[#E6D4A7]">
+                      {facingMode() === 'user' ? 'Frontal (Espelho)' : 'Traseira'}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={handleToggleFullscreen}
+                    class="flex min-h-[48px] items-center justify-between rounded-xl border border-[#FBF7F4]/15 bg-[#3F1A20]/60 px-4"
+                  >
+                    <span>Modo Tela Cheia (Kiosk)</span>
+                    <span class="text-xs font-medium text-[#E6D4A7]">
+                      {isFullscreen() ? 'Ativo' : 'Ativar ⛶'}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => fileInputRef?.click()}
+                    class="flex min-h-[48px] items-center justify-between rounded-xl border border-[#C9A961]/40 bg-[#C9A961]/15 px-4 text-[#E6D4A7]"
+                  >
+                    <span>Testar com 1 a 3 fotos da galeria</span>
+                    <span>↗</span>
+                  </button>
                 </div>
               </div>
             </div>
@@ -949,10 +1220,10 @@ export default function TotemApp() {
         </div>
       </div>
 
-      {/* Print-only Full-Bleed Portrait */}
-      <Show when={framedDataUrl()}>
+      {/* Print-only Full-Bleed Portrait / 3-in-1 Keepsake */}
+      <Show when={activeImageUrl()}>
         <div class="print-only-photo">
-          <img src={framedDataUrl()} alt="Lembrança Rosa Charmosa" />
+          <img src={activeImageUrl()} alt="Lembrança Rosa Charmosa" />
         </div>
       </Show>
     </>

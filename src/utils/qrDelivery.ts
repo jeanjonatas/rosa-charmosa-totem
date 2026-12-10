@@ -8,21 +8,16 @@ export interface QrDeliveryResult {
   mode: 'cloud' | 'preview';
 }
 
-/**
- * Uploads the framed photo if PUBLIC_PHOTO_API_URL (Cloudflare Pages + R2) is configured,
- * or generates a scannable preview QR pointing to /foto/ on GitHub Pages so the full
- * Totem -> Scan QR -> Phone flow can be tested immediately.
- */
 export async function createQrDelivery(params: {
   framedDataUrl: string;
   frame: FrameId;
-  occasion: string;
+  poseCount: 1 | 3;
 }): Promise<QrDeliveryResult> {
   const apiUrl = (import.meta.env.PUBLIC_PHOTO_API_URL || '').trim().replace(/\/$/, '');
   const origin = typeof window !== 'undefined' ? window.location.origin : '';
   const pickupBase = `${origin}${asset('/foto/')}`;
 
-  let pickupUrl = `${pickupBase}?demo=1&frame=${encodeURIComponent(params.frame)}&occasion=${encodeURIComponent(params.occasion)}`;
+  let pickupUrl = `${pickupBase}?demo=1&frame=${encodeURIComponent(params.frame)}&poses=${params.poseCount}`;
   let mode: 'cloud' | 'preview' = 'preview';
 
   if (apiUrl) {
@@ -37,17 +32,17 @@ export async function createQrDelivery(params: {
       if (uploadRes.ok) {
         const data = (await uploadRes.json()) as { id?: string };
         if (data.id) {
-          pickupUrl = `${pickupBase}?id=${encodeURIComponent(data.id)}`;
+          pickupUrl = `${pickupBase}?id=${encodeURIComponent(data.id)}&poses=${params.poseCount}`;
           mode = 'cloud';
         }
       }
     } catch {
-      // Gracefully fall back to preview QR if offline or API unavailable
+      // Fall back to preview QR if offline or API unavailable
     }
   }
 
   const qrDataUrl = await QRCode.toDataURL(pickupUrl, {
-    width: 420,
+    width: 480,
     margin: 2,
     errorCorrectionLevel: 'M',
     color: {
