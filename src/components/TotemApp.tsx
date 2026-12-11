@@ -16,9 +16,17 @@ import {
 } from '~/utils/sound';
 import { launchSparkles } from '~/utils/confetti';
 import { createQrDelivery, type QrDeliveryResult } from '~/utils/qrDelivery';
+import { loadCatalogDresses, type CatalogDress } from '~/utils/catalog';
+import {
+  loadSavedTryOnConfig,
+  saveTryOnConfig,
+  type TryOnProviderId,
+} from '~/utils/tryonProviders';
+import VirtualTryOnFlow from '~/components/VirtualTryOnFlow';
 
-type Stage = 'attract' | 'mirror' | 'countdown' | 'between' | 'review' | 'deliver';
+type Stage = 'attract' | 'mirror' | 'countdown' | 'between' | 'review' | 'deliver' | 'tryon';
 type SessionMode = 1 | 3;
+type EntryFlow = 'photo' | 'tryon';
 
 interface PoseGuide {
   stepTitle: string;
@@ -68,6 +76,7 @@ const FLOATING_ROSES = [
 export default function TotemApp() {
   const [stage, setStage] = createSignal<Stage>('attract');
   const [sessionMode, setSessionMode] = createSignal<SessionMode>(3);
+  const [entryFlow, setEntryFlow] = createSignal<EntryFlow>('photo');
   const [currentPoseIdx, setCurrentPoseIdx] = createSignal(0);
 
   // Store staff / test settings (tucked inside discreet gear menu)
@@ -77,6 +86,13 @@ export default function TotemApp() {
   const [facingMode, setFacingMode] = createSignal<'user' | 'environment'>('user');
   const [isFullscreen, setIsFullscreen] = createSignal(false);
 
+  // Phase 2 — Synced Catalog & Dual AI Provider settings
+  const [catalogDresses, setCatalogDresses] = createSignal<CatalogDress[]>([]);
+  const [catalogSource, setCatalogSource] = createSignal<'live' | 'fallback'>('fallback');
+  const [tryOnProvider, setTryOnProvider] = createSignal<TryOnProviderId>('demo');
+  const [geminiKey, setGeminiKey] = createSignal('');
+  const [fashnKey, setFashnKey] = createSignal('');
+
   // Live capture state
   const [countdownVal, setCountdownVal] = createSignal(3);
   const [cameraError, setCameraError] = createSignal<string | null>(null);
@@ -84,13 +100,13 @@ export default function TotemApp() {
   const [flashing, setFlashing] = createSignal(false);
   const [liveThumbs, setLiveThumbs] = createSignal<string[]>([]);
 
-  // Review & Carousel state
+  // Review & Carousel state (REAL photos only!)
   const [selectedFrame, setSelectedFrame] = createSignal<FrameId>('gala');
   const [rawPoses, setRawPoses] = createSignal<HTMLCanvasElement[]>([]);
   const [carouselSlides, setCarouselSlides] = createSignal<{ label: string; dataUrl: string }[]>([]);
   const [activeSlide, setActiveSlide] = createSignal(0);
 
-  // Delivery state
+  // Delivery state (REAL photos only — AI simulations are NEVER delivered/shared!)
   const [qrDelivery, setQrDelivery] = createSignal<QrDeliveryResult | null>(null);
   const [qrLoading, setQrLoading] = createSignal(false);
   const [shareStatus, setShareStatus] = createSignal<string | null>(null);
@@ -110,7 +126,27 @@ export default function TotemApp() {
 
   onMount(() => {
     loadBrandLogos();
+    const saved = loadSavedTryOnConfig();
+    setTryOnProvider(saved.provider);
+    setGeminiKey(saved.geminiKey);
+    setFashnKey(saved.fashnKey);
+
+    loadCatalogDresses().then((res) => {
+      setCatalogDresses(res.dresses);
+      setCatalogSource(res.source);
+    });
   });
+
+  function persistTryOnSettings(
+    provider = tryOnProvider(),
+    gKey = geminiKey(),
+    fKey = fashnKey()
+  ) {
+    setTryOnProvider(provider);
+    setGeminiKey(gKey);
+    setFashnKey(fKey);
+    saveTryOnConfig({ provider, geminiKey: gKey, fashnKey: fKey });
+  }
 
   function clearTimers() {
     captureRunId++;
@@ -165,7 +201,7 @@ export default function TotemApp() {
     }
   }
 
-  // Re-compose all slides (3-in-1 collage + each pose) whenever rawPoses or selectedFrame changes
+  // Re-compose all REAL slides (3-in-1 collage + each pose)
   createEffect(() => {
     const poses = rawPoses();
     const frame = selectedFrame();
@@ -230,10 +266,11 @@ export default function TotemApp() {
     if (stopSparkles) stopSparkles();
   });
 
-  function startSession(mode: SessionMode) {
+  function startSession(mode: SessionMode, flow: EntryFlow = 'photo') {
     unlockAudio();
     playStartChime(muted());
     setSessionMode(mode);
+    setEntryFlow(flow);
     setCurrentPoseIdx(0);
     setRawPoses([]);
     setLiveThumbs([]);
@@ -331,7 +368,6 @@ export default function TotemApp() {
     const total = sessionMode();
     const isLast = poseIdx + 1 >= total;
 
-    // Quick lightweight thumbnail for top progress strip
     const thumbCanvas = document.createElement('canvas');
     thumbCanvas.width = 160;
     thumbCanvas.height = 240;
@@ -351,16 +387,19 @@ export default function TotemApp() {
       interludeTimeout = window.setTimeout(() => {
         if (runId !== captureRunId) return;
         stopCamera();
-        setStage('review');
-        window.setTimeout(() => {
-          if (sparkleCanvasRef) {
-            if (stopSparkles) stopSparkles();
-            stopSparkles = launchSparkles(sparkleCanvasRef);
-          }
-        }, 70);
+        if (entryFlow() === 'tryon') {
+          setStage('tryon');
+        } else {
+          setStage('review');
+          window.setTimeout(() => {
+            if (sparkleCanvasRef) {
+              if (stopSparkles) stopSparkles();
+              stopSparkles = launchSparkles(sparkleCanvasRef);
+            }
+          }, 70);
+        }
       }, 240);
     } else {
-      // Hands-free breather between poses so she never walks back to the totem
       setStage('between');
       interludeTimeout = window.setTimeout(() => {
         if (runId !== captureRunId) return;
@@ -400,26 +439,33 @@ export default function TotemApp() {
       )
     ).then((canvases) => {
       stopCamera();
-      // If testing 3-pose mode with 1 gallery image, pad to 3 so collage/carousel can be previewed
       let finalPoses = canvases;
-      if (canvases.length === 1 && sessionMode() === 3) {
-        finalPoses = [canvases[0], canvases[0], canvases[0]];
-      } else if (canvases.length === 2) {
-        finalPoses = [canvases[0], canvases[1], canvases[0]];
+      if (entryFlow() === 'tryon') {
+        finalPoses = [canvases[0]];
+        setSessionMode(1);
+      } else {
+        if (canvases.length === 1 && sessionMode() === 3) {
+          finalPoses = [canvases[0], canvases[0], canvases[0]];
+        } else if (canvases.length === 2) {
+          finalPoses = [canvases[0], canvases[1], canvases[0]];
+        }
+        setSessionMode(finalPoses.length > 1 ? 3 : 1);
       }
-      setSessionMode(finalPoses.length > 1 ? 3 : 1);
+
       setRawPoses(finalPoses);
       setActiveSlide(0);
       playShutterFlash(muted(), true);
       setFlashing(true);
-      setStage('review');
+      setStage(entryFlow() === 'tryon' ? 'tryon' : 'review');
       window.setTimeout(() => setFlashing(false), 480);
-      window.setTimeout(() => {
-        if (sparkleCanvasRef) {
-          if (stopSparkles) stopSparkles();
-          stopSparkles = launchSparkles(sparkleCanvasRef);
-        }
-      }, 80);
+      if (entryFlow() !== 'tryon') {
+        window.setTimeout(() => {
+          if (sparkleCanvasRef) {
+            if (stopSparkles) stopSparkles();
+            stopSparkles = launchSparkles(sparkleCanvasRef);
+          }
+        }, 80);
+      }
     });
 
     input.value = '';
@@ -476,6 +522,7 @@ export default function TotemApp() {
     setQrDelivery(null);
     setShareStatus(null);
     setShowSettings(false);
+    setEntryFlow('photo');
     setStage('attract');
   }
 
@@ -567,11 +614,10 @@ export default function TotemApp() {
           </div>
 
           {/* =========================================================
-              STAGE 1: ATTRACT / STANDBY — Clean, Inviting, 2 Big Buttons
+              STAGE 1: ATTRACT / STANDBY — 3 Clean Big Kiosk Choices
               ========================================================= */}
           <Show when={stage() === 'attract'}>
-            <div class="stage-enter relative flex h-full w-full flex-col items-center justify-between overflow-hidden px-6 pt-12 pb-8 text-center">
-              {/* Party bokeh + soft brand roses */}
+            <div class="stage-enter relative flex h-full w-full flex-col items-center justify-between overflow-hidden px-6 pt-12 pb-7 text-center">
               <div class="pointer-events-none absolute inset-0 overflow-hidden">
                 <div class="bokeh-orb-a absolute -top-16 -left-16 h-72 w-72 rounded-full bg-[#E9A8B8]/25 blur-3xl" />
                 <div class="bokeh-orb-b absolute top-1/3 -right-20 h-80 w-80 rounded-full bg-[#C9A961]/22 blur-3xl" />
@@ -590,15 +636,15 @@ export default function TotemApp() {
               </div>
 
               {/* Official Brand Lockup */}
-              <div class="relative z-10 flex flex-col items-center pt-2">
+              <div class="relative z-10 flex flex-col items-center pt-1">
                 <img
                   src={asset('/logo/rosa-charmosa-dark-800.webp')}
                   alt="Rosa Charmosa — vestidos de festa"
-                  class="h-28 w-auto object-contain drop-shadow-[0_10px_28px_rgba(0,0,0,0.45)] sm:h-32"
+                  class="h-24 w-auto object-contain drop-shadow-[0_10px_28px_rgba(0,0,0,0.45)] sm:h-28"
                 />
-                <div class="mt-3 flex items-center justify-center gap-2.5 text-[#E6D4A7]">
+                <div class="mt-2.5 flex items-center justify-center gap-2.5 text-[#E6D4A7]">
                   <span class="h-px w-8 bg-gradient-to-r from-transparent to-[#C9A961]/80" />
-                  <span class="text-[11px] font-normal tracking-[0.28em] uppercase">
+                  <span class="text-[10px] font-normal tracking-[0.28em] uppercase">
                     Espelho das Charmosas
                   </span>
                   <span class="h-px w-8 bg-gradient-to-l from-transparent to-[#C9A961]/80" />
@@ -607,58 +653,74 @@ export default function TotemApp() {
 
               {/* Hero Copy */}
               <div class="relative z-10 flex max-w-xs flex-col items-center">
-                <h1 class="font-serif text-[2.6rem] leading-[1.05] font-light tracking-tight text-[#FBF7F4] sm:text-[2.95rem]">
+                <h1 class="font-serif text-[2.35rem] leading-[1.06] font-light tracking-tight text-[#FBF7F4] sm:text-[2.7rem]">
                   Veja como você vai{' '}
                   <span class="italic text-[#E9A8B8]">brilhar na festa</span>
                 </h1>
-                <div class="mt-4 flex items-center justify-center gap-2.5 text-[#C9A961]/80" aria-hidden="true">
+                <div class="mt-3 flex items-center justify-center gap-2.5 text-[#C9A961]/80" aria-hidden="true">
                   <span class="h-px w-10 bg-gradient-to-r from-transparent to-[#C9A961]/70" />
                   <span class="text-[10px]">✦</span>
                   <span class="h-px w-10 bg-gradient-to-l from-transparent to-[#C9A961]/70" />
                 </div>
-                <p class="mt-3 text-sm leading-relaxed font-light text-[#F4D4DC]/85">
-                  Toque abaixo para fazer sua prévia e levar no celular pelo QR Code.
-                </p>
               </div>
 
-              {/* 2 GIANT KIOSK BUTTONS in comfortable lower reach zone */}
-              <div class="relative z-10 flex w-full max-w-sm flex-col gap-3.5">
+              {/* Big Kiosk Action Stack */}
+              <div class="relative z-10 flex w-full max-w-sm flex-col gap-2.5">
                 <button
                   type="button"
-                  onClick={() => startSession(3)}
-                  class="cta-glow shimmer-bar flex min-h-[76px] w-full items-center justify-between rounded-2xl bg-gradient-to-r from-[#C9A961] via-[#E6D4A7] to-[#C9A961] px-6 py-4 text-left text-[#2A1A1E] transition duration-200 hover:brightness-105 active:scale-[0.97]"
+                  onClick={() => startSession(3, 'photo')}
+                  class="cta-glow shimmer-bar flex min-h-[70px] w-full items-center justify-between rounded-2xl bg-gradient-to-r from-[#C9A961] via-[#E6D4A7] to-[#C9A961] px-5 py-3.5 text-left text-[#2A1A1E] transition duration-200 hover:brightness-105 active:scale-[0.97]"
                 >
                   <div>
-                    <span class="block text-base font-semibold tracking-[0.14em] uppercase">
+                    <span class="block text-sm font-semibold tracking-[0.14em] uppercase">
                       Ensaio 3 Poses ✦
                     </span>
-                    <span class="mt-0.5 block text-xs font-normal text-[#3F1A20]/85">
-                      Frente · De lado · Costas + Carrossel
+                    <span class="mt-0.5 block text-[11px] font-normal text-[#3F1A20]/85">
+                      Frente · De lado · Costas + QR Code
                     </span>
                   </div>
-                  <span class="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[#3F1A20]/15 text-xl">
+                  <span class="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#3F1A20]/15 text-lg">
                     📸
                   </span>
                 </button>
 
                 <button
                   type="button"
-                  onClick={() => startSession(1)}
-                  class="flex min-h-[64px] w-full items-center justify-between rounded-2xl border border-[#E6D4A7]/45 bg-[#2A1A1E]/65 px-6 py-3.5 text-left text-[#FBF7F4] backdrop-blur-md transition hover:border-[#E6D4A7] active:scale-[0.97]"
+                  onClick={() => startSession(1, 'tryon')}
+                  class="flex min-h-[66px] w-full items-center justify-between rounded-2xl border border-[#E9A8B8]/60 bg-gradient-to-r from-[#5F2A33]/85 to-[#3F1A20]/90 px-5 py-3 text-left text-[#FBF7F4] backdrop-blur-md transition hover:border-[#E6D4A7] active:scale-[0.97]"
                 >
                   <div>
-                    <span class="block text-sm font-medium tracking-[0.16em] uppercase">
+                    <span class="flex items-center gap-2 text-sm font-medium tracking-[0.14em] uppercase">
+                      <span>Provador Virtual</span>
+                      <span class="rounded-full bg-[#E9A8B8]/25 px-2 py-0.5 text-[9px] tracking-wider text-[#F4D4DC]">
+                        IA
+                      </span>
+                    </span>
+                    <span class="mt-0.5 block text-[11px] font-light text-[#F4D4DC]/85">
+                      Teste até 2 vestidos do catálogo em você
+                    </span>
+                  </div>
+                  <span class="text-xl text-[#E9A8B8]">✨</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => startSession(1, 'photo')}
+                  class="flex min-h-[58px] w-full items-center justify-between rounded-2xl border border-[#E6D4A7]/35 bg-[#2A1A1E]/60 px-5 py-3 text-left text-[#FBF7F4] backdrop-blur-md transition hover:border-[#E6D4A7] active:scale-[0.97]"
+                >
+                  <div>
+                    <span class="block text-xs font-medium tracking-[0.16em] uppercase">
                       1 Foto Rápida
                     </span>
-                    <span class="mt-0.5 block text-xs font-light text-[#F4D4DC]/80">
+                    <span class="mt-0.5 block text-[11px] font-light text-[#F4D4DC]/75">
                       Retrato único de gala
                     </span>
                   </div>
-                  <span class="text-lg text-[#E6D4A7]">→</span>
+                  <span class="text-base text-[#E6D4A7]">→</span>
                 </button>
 
-                <p class="mt-1 text-[10px] font-light text-[#FBF7F4]/50">
-                  Privacidade LGPD: suas fotos são removidas automaticamente em até 24h.
+                <p class="mt-0.5 text-[10px] font-light text-[#FBF7F4]/50">
+                  LGPD: somente fotos reais podem ser levadas via QR Code; simulações IA ficam apenas nesta tela.
                 </p>
               </div>
             </div>
@@ -681,7 +743,6 @@ export default function TotemApp() {
                 }}
               />
 
-              {/* Gold studio viewfinder corners */}
               <div class="pointer-events-none absolute inset-4 z-10">
                 <span class="absolute top-0 left-0 h-8 w-8 border-t-2 border-l-2 border-[#E6D4A7]/75" />
                 <span class="absolute top-0 right-0 h-8 w-8 border-t-2 border-r-2 border-[#E6D4A7]/75" />
@@ -689,9 +750,8 @@ export default function TotemApp() {
                 <span class="absolute bottom-0 right-0 h-8 w-8 border-b-2 border-r-2 border-[#E6D4A7]/75" />
               </div>
 
-              {/* Top 3-Pose Progress Indicator (visible during 3-pose session) */}
               <Show when={sessionMode() === 3 && !cameraError()}>
-                <div class="pointer-events-none absolute inset-x-0 top-16 z-20 flex flex-col items-center gap-2">
+                <div class="pointer-events-none absolute inset-x-0 top-18 z-20 flex flex-col items-center gap-2">
                   <div class="flex items-center gap-2.5 rounded-full border border-[#E6D4A7]/35 bg-[#2A1A1E]/75 px-4 py-1.5 backdrop-blur-md">
                     <For each={[0, 1, 2]}>
                       {(idx) => (
@@ -708,11 +768,7 @@ export default function TotemApp() {
                             }}
                           >
                             <Show when={liveThumbs()[idx]} fallback={<span>{idx + 1}</span>}>
-                              <img
-                                src={liveThumbs()[idx]}
-                                alt=""
-                                class="h-full w-full object-cover"
-                              />
+                              <img src={liveThumbs()[idx]} alt="" class="h-full w-full object-cover" />
                             </Show>
                           </div>
                           <Show when={idx < 2}>
@@ -725,7 +781,6 @@ export default function TotemApp() {
                 </div>
               </Show>
 
-              {/* Camera Error / Fallback */}
               <Show when={cameraError()}>
                 <div class="absolute inset-0 z-20 flex flex-col items-center justify-center bg-[#3F1A20]/95 px-7 text-center">
                   <img
@@ -754,18 +809,21 @@ export default function TotemApp() {
                 </div>
               </Show>
 
-              {/* MIRROR STAGE: 1 Giant Clear CTA */}
               <Show when={stage() === 'mirror' && !cameraError()}>
                 <div class="pointer-events-none absolute inset-x-0 bottom-0 z-20 flex flex-col items-center bg-gradient-to-t from-[#2A1A1E]/95 via-[#2A1A1E]/65 to-transparent px-6 pt-16 pb-8 text-center">
                   <p class="font-serif text-2xl font-light text-[#FBF7F4]">
-                    {sessionMode() === 3
-                      ? 'Prepare suas 3 poses!'
-                      : 'Posicione-se em frente ao espelho'}
+                    {entryFlow() === 'tryon'
+                      ? 'Tire sua foto base de corpo inteiro'
+                      : sessionMode() === 3
+                        ? 'Prepare suas 3 poses!'
+                        : 'Posicione-se em frente ao espelho'}
                   </p>
                   <p class="mt-1 mb-5 text-xs font-light text-[#F4D4DC]/85">
-                    {sessionMode() === 3
-                      ? 'Frente, de lado e costas — tudo automático após o toque ✨'
-                      : 'Dê um passinho para trás e mostre o vestido ✨'}
+                    {entryFlow() === 'tryon'
+                      ? 'Fique de frente com os braços levemente soltos para preservar seu caimento real ✨'
+                      : sessionMode() === 3
+                        ? 'Frente, de lado e costas — tudo automático após o toque ✨'
+                        : 'Dê um passinho para trás e mostre o vestido ✨'}
                   </p>
 
                   <button
@@ -811,7 +869,6 @@ export default function TotemApp() {
                         <div class="relative flex h-64 w-64 items-center justify-center">
                           <div class="absolute inset-4 rounded-full bg-gradient-to-tr from-[#E9A8B8]/40 via-[#C9A961]/30 to-[#F4D4DC]/20 blur-2xl" />
 
-                          {/* Orbiting crown of 6 official Rosa Charmosa roses */}
                           <div class="rose-orbit absolute inset-0">
                             <For each={ORBIT_ANGLES}>
                               {(deg) => (
@@ -831,14 +888,12 @@ export default function TotemApp() {
                             </For>
                           </div>
 
-                          {/* Blooming rose behind numeral */}
                           <img
                             src={asset('/logo/tulipa-mark-160.webp')}
                             alt=""
                             class="rose-bloom-bg absolute h-36 w-auto drop-shadow-[0_0_24px_rgba(233,168,184,0.55)]"
                           />
 
-                          {/* Sweeping gold/rose ring */}
                           <svg
                             class="absolute inset-4 h-[calc(100%-2rem)] w-[calc(100%-2rem)] -rotate-90"
                             viewBox="0 0 200 200"
@@ -884,7 +939,6 @@ export default function TotemApp() {
                 </div>
               </Show>
 
-              {/* HANDS-FREE BREATHER BETWEEN POSES (2.7s) */}
               <Show when={stage() === 'between'}>
                 <div class="pointer-events-none absolute inset-0 z-20 flex flex-col items-center justify-center bg-[#3F1A20]/65 px-7 text-center backdrop-blur-[3px]">
                   <div class="caption-rise flex flex-col items-center rounded-3xl border border-[#E6D4A7]/50 bg-[#2A1A1E]/85 px-7 py-7 shadow-2xl">
@@ -906,11 +960,10 @@ export default function TotemApp() {
           </Show>
 
           {/* =========================================================
-              STAGE 4: BIG CAROUSEL REVIEW + 3 BIG FRAME BUTTONS
+              STAGE 4: REAL PHOTO CAROUSEL + ENTRY TO VIRTUAL TRY-ON
               ========================================================= */}
           <Show when={stage() === 'review'}>
-            <div class="stage-enter relative flex h-full w-full flex-col justify-between bg-gradient-to-b from-[#3F1A20] via-[#2F1318] to-[#230E12] px-4 pt-20 pb-5">
-              {/* Carousel Photo Stage (touch swipe + big ‹ › arrows) */}
+            <div class="stage-enter relative flex h-full w-full flex-col justify-between bg-gradient-to-b from-[#3F1A20] via-[#2F1318] to-[#230E12] px-4 pt-20 pb-4">
               <div
                 class="relative flex min-h-0 flex-1 items-center justify-center py-1"
                 onTouchStart={(e) => {
@@ -922,7 +975,6 @@ export default function TotemApp() {
                   if (Math.abs(diff) > 40) stepSlide(diff < 0 ? 1 : -1);
                 }}
               >
-                {/* Left Arrow (3-pose carousel) */}
                 <Show when={carouselSlides().length > 1}>
                   <button
                     type="button"
@@ -944,7 +996,6 @@ export default function TotemApp() {
                   </Show>
                 </div>
 
-                {/* Right Arrow (3-pose carousel) */}
                 <Show when={carouselSlides().length > 1}>
                   <button
                     type="button"
@@ -957,9 +1008,7 @@ export default function TotemApp() {
                 </Show>
               </div>
 
-              {/* Bottom Controls — Clean, Spacious, Big Touch Targets */}
-              <div class="mt-2.5 flex shrink-0 flex-col gap-3">
-                {/* Carousel Slide Selector (only in 3-pose mode) */}
+              <div class="mt-2 flex shrink-0 flex-col gap-2">
                 <Show when={carouselSlides().length > 1}>
                   <div class="grid grid-cols-4 gap-1.5">
                     <For each={carouselSlides()}>
@@ -967,7 +1016,7 @@ export default function TotemApp() {
                         <button
                           type="button"
                           onClick={() => setActiveSlide(i())}
-                          class="min-h-[42px] rounded-xl border text-xs font-medium tracking-wide transition active:scale-95"
+                          class="min-h-[38px] rounded-xl border text-xs font-medium tracking-wide transition active:scale-95"
                           classList={{
                             'border-[#E9A8B8] bg-[#E9A8B8]/25 text-[#FBF7F4]':
                               activeSlide() === i(),
@@ -982,14 +1031,13 @@ export default function TotemApp() {
                   </div>
                 </Show>
 
-                {/* 3 BIG Frame Style Buttons (Zero filters, zero occasion noise) */}
                 <div class="grid grid-cols-3 gap-2">
                   <For each={FRAMES}>
                     {(frame) => (
                       <button
                         type="button"
                         onClick={() => setSelectedFrame(frame.id)}
-                        class="flex min-h-[54px] flex-col items-center justify-center rounded-2xl border px-2 py-2 text-center transition active:scale-95"
+                        class="flex min-h-[48px] flex-col items-center justify-center rounded-2xl border px-2 py-1.5 text-center transition active:scale-95"
                         classList={{
                           'border-[#E6D4A7] bg-[#C9A961]/25 text-[#FBF7F4] shadow-[0_0_0_1px_rgba(230,212,167,0.35)]':
                             selectedFrame() === frame.id,
@@ -998,7 +1046,7 @@ export default function TotemApp() {
                         }}
                       >
                         <span class="text-xs font-medium tracking-wide">{frame.label}</span>
-                        <span class="text-[10px] font-light text-[#E6D4A7]/80">
+                        <span class="text-[9px] font-light text-[#E6D4A7]/80">
                           {frame.subtitle}
                         </span>
                       </button>
@@ -1006,19 +1054,27 @@ export default function TotemApp() {
                   </For>
                 </div>
 
-                {/* 2 BIG Primary Actions */}
-                <div class="grid grid-cols-5 gap-2.5">
+                {/* Phase 2 Cross-Entry: Try catalog dresses right from her real photo! */}
+                <button
+                  type="button"
+                  onClick={() => setStage('tryon')}
+                  class="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-2xl border border-[#E9A8B8]/55 bg-[#5F2A33]/70 px-4 text-xs font-medium tracking-[0.12em] text-[#FBF7F4] uppercase transition hover:border-[#E6D4A7] active:scale-[0.98]"
+                >
+                  <span>✨ Provar outros vestidos do catálogo (IA)</span>
+                </button>
+
+                <div class="grid grid-cols-5 gap-2">
                   <button
                     type="button"
                     onClick={handleRetake}
-                    class="col-span-2 min-h-[58px] rounded-full border border-[#FBF7F4]/30 bg-[#2A1A1E]/80 text-xs font-medium tracking-[0.14em] text-[#FBF7F4] uppercase transition active:scale-95"
+                    class="col-span-2 min-h-[54px] rounded-full border border-[#FBF7F4]/30 bg-[#2A1A1E]/80 text-xs font-medium tracking-[0.14em] text-[#FBF7F4] uppercase transition active:scale-95"
                   >
                     Refazer
                   </button>
                   <button
                     type="button"
                     onClick={goToDeliver}
-                    class="cta-glow shimmer-bar col-span-3 min-h-[58px] rounded-full bg-gradient-to-r from-[#C9A961] via-[#E6D4A7] to-[#C9A961] text-xs font-semibold tracking-[0.16em] text-[#2A1A1E] uppercase shadow-xl transition active:scale-95"
+                    class="cta-glow shimmer-bar col-span-3 min-h-[54px] rounded-full bg-gradient-to-r from-[#C9A961] via-[#E6D4A7] to-[#C9A961] text-xs font-semibold tracking-[0.16em] text-[#2A1A1E] uppercase shadow-xl transition active:scale-95"
                   >
                     Pegar no Celular ✦
                   </button>
@@ -1028,7 +1084,27 @@ export default function TotemApp() {
           </Show>
 
           {/* =========================================================
-              STAGE 5: DELIVERY — GIANT SCANNABLE QR CODE + BIG BUTTONS
+              STAGE 4B: PHASE 2 VIRTUAL TRY-ON FLOW (SCREEN-ONLY AI)
+              ========================================================= */}
+          <Show when={stage() === 'tryon' && rawPoses()[0]}>
+            <VirtualTryOnFlow
+              customerCanvas={rawPoses()[0]}
+              dresses={catalogDresses()}
+              provider={tryOnProvider()}
+              geminiKey={geminiKey()}
+              fashnKey={fashnKey()}
+              muted={muted()}
+              hasRealPhotoForQr={entryFlow() === 'photo'}
+              onBackToRealReview={() =>
+                entryFlow() === 'photo' ? setStage('review') : handleRetake()
+              }
+              onGoToRealQr={goToDeliver}
+              onResetSession={resetSession}
+            />
+          </Show>
+
+          {/* =========================================================
+              STAGE 5: DELIVERY — REAL PHOTOS ONLY (GIANT QR + PRINT)
               ========================================================= */}
           <Show when={stage() === 'deliver'}>
             <div class="stage-enter relative flex h-full w-full flex-col justify-between bg-gradient-to-b from-[#3F1A20] via-[#2C1116] to-[#1D0B0E] px-5 pt-20 pb-5 text-center">
@@ -1038,12 +1114,11 @@ export default function TotemApp() {
                 </h2>
                 <p class="mt-1 text-xs font-light text-[#F4D4DC]/85">
                   {sessionMode() === 3
-                    ? 'Escaneie o QR Code para levar o carrossel das 3 poses + a montagem 3 em 1.'
-                    : 'Aponte a câmera do seu celular para salvar sua foto agora.'}
+                    ? 'Escaneie o QR Code para levar o carrossel das 3 fotos reais + montagem 3 em 1.'
+                    : 'Aponte a câmera do seu celular para salvar sua foto real agora.'}
                 </p>
               </div>
 
-              {/* Prominent QR Card (readable from 1m on a store totem) */}
               <div class="my-3 flex min-h-0 flex-1 flex-col items-center justify-center">
                 <div class="flex w-full max-w-[290px] flex-col items-center rounded-3xl border-2 border-[#C9A961]/70 bg-[#FBF7F4] p-4 text-[#2A1A1E] shadow-[0_22px_60px_rgba(0,0,0,0.6)]">
                   <div class="flex items-center gap-2">
@@ -1087,7 +1162,6 @@ export default function TotemApp() {
                 </div>
               </div>
 
-              {/* 2 GIANT Primary Actions + subtle links */}
               <div class="flex shrink-0 flex-col gap-2.5">
                 <Show when={shareStatus()}>
                   <p class="text-xs font-normal text-[#E6D4A7]">{shareStatus()}</p>
@@ -1134,15 +1208,15 @@ export default function TotemApp() {
           </Show>
 
           {/* =========================================================
-              DISCREET STORE SETTINGS MODAL (Staff / Testing only)
+              DISCREET STORE SETTINGS MODAL (Staff & API Testing)
               ========================================================= */}
           <Show when={showSettings()}>
             <div
-              class="absolute inset-0 z-50 flex items-end justify-center bg-black/70 p-4 backdrop-blur-sm sm:items-center"
+              class="absolute inset-0 z-50 flex items-end justify-center bg-black/75 p-4 backdrop-blur-sm sm:items-center"
               onClick={() => setShowSettings(false)}
             >
               <div
-                class="w-full max-w-sm rounded-3xl border border-[#C9A961]/40 bg-[#2A1A1E] p-5 text-left text-[#FBF7F4] shadow-2xl"
+                class="max-h-[88dvh] w-full max-w-sm overflow-y-auto rounded-3xl border border-[#C9A961]/40 bg-[#2A1A1E] p-5 text-left text-[#FBF7F4] shadow-2xl"
                 onClick={(e) => e.stopPropagation()}
               >
                 <div class="flex items-center justify-between border-b border-[#FBF7F4]/10 pb-3">
@@ -1151,7 +1225,7 @@ export default function TotemApp() {
                       Ajustes do Totem
                     </h3>
                     <p class="text-[11px] font-light text-[#E6D4A7]/75">
-                      Menu discreto para a equipe da loja e testes
+                      Menu discreto para a equipe e testes de IA
                     </p>
                   </div>
                   <button
@@ -1163,13 +1237,13 @@ export default function TotemApp() {
                   </button>
                 </div>
 
-                <div class="mt-4 flex flex-col gap-3 text-sm">
+                <div class="mt-4 flex flex-col gap-2.5 text-sm">
                   <button
                     type="button"
                     onClick={() => setMuted((m) => !m)}
-                    class="flex min-h-[48px] items-center justify-between rounded-xl border border-[#FBF7F4]/15 bg-[#3F1A20]/60 px-4"
+                    class="flex min-h-[44px] items-center justify-between rounded-xl border border-[#FBF7F4]/15 bg-[#3F1A20]/60 px-3.5"
                   >
-                    <span>Efeitos sonoros</span>
+                    <span class="text-xs">Efeitos sonoros</span>
                     <span class="text-xs font-medium text-[#E6D4A7]">
                       {muted() ? '🔇 Desligado' : '🔊 Ligado'}
                     </span>
@@ -1178,18 +1252,18 @@ export default function TotemApp() {
                   <button
                     type="button"
                     onClick={() => setTimerSeconds((t) => (t === 3 ? 5 : 3))}
-                    class="flex min-h-[48px] items-center justify-between rounded-xl border border-[#FBF7F4]/15 bg-[#3F1A20]/60 px-4"
+                    class="flex min-h-[44px] items-center justify-between rounded-xl border border-[#FBF7F4]/15 bg-[#3F1A20]/60 px-3.5"
                   >
-                    <span>Tempo da contagem</span>
+                    <span class="text-xs">Tempo da contagem</span>
                     <span class="text-xs font-medium text-[#E6D4A7]">{timerSeconds()} segundos</span>
                   </button>
 
                   <button
                     type="button"
                     onClick={handleToggleCamera}
-                    class="flex min-h-[48px] items-center justify-between rounded-xl border border-[#FBF7F4]/15 bg-[#3F1A20]/60 px-4"
+                    class="flex min-h-[44px] items-center justify-between rounded-xl border border-[#FBF7F4]/15 bg-[#3F1A20]/60 px-3.5"
                   >
-                    <span>Câmera ativa</span>
+                    <span class="text-xs">Câmera ativa</span>
                     <span class="text-xs font-medium text-[#E6D4A7]">
                       {facingMode() === 'user' ? 'Frontal (Espelho)' : 'Traseira'}
                     </span>
@@ -1198,9 +1272,9 @@ export default function TotemApp() {
                   <button
                     type="button"
                     onClick={handleToggleFullscreen}
-                    class="flex min-h-[48px] items-center justify-between rounded-xl border border-[#FBF7F4]/15 bg-[#3F1A20]/60 px-4"
+                    class="flex min-h-[44px] items-center justify-between rounded-xl border border-[#FBF7F4]/15 bg-[#3F1A20]/60 px-3.5"
                   >
-                    <span>Modo Tela Cheia (Kiosk)</span>
+                    <span class="text-xs">Modo Tela Cheia (Kiosk)</span>
                     <span class="text-xs font-medium text-[#E6D4A7]">
                       {isFullscreen() ? 'Ativo' : 'Ativar ⛶'}
                     </span>
@@ -1209,11 +1283,84 @@ export default function TotemApp() {
                   <button
                     type="button"
                     onClick={() => fileInputRef?.click()}
-                    class="flex min-h-[48px] items-center justify-between rounded-xl border border-[#C9A961]/40 bg-[#C9A961]/15 px-4 text-[#E6D4A7]"
+                    class="flex min-h-[44px] items-center justify-between rounded-xl border border-[#C9A961]/40 bg-[#C9A961]/15 px-3.5 text-xs text-[#E6D4A7]"
                   >
                     <span>Testar com 1 a 3 fotos da galeria</span>
                     <span>↗</span>
                   </button>
+
+                  {/* Phase 2 AI Provider Testing Section */}
+                  <div class="mt-2 border-t border-[#FBF7F4]/10 pt-3">
+                    <div class="flex items-center justify-between">
+                      <span class="text-xs font-medium tracking-wider text-[#E6D4A7] uppercase">
+                        Provador Virtual (IA)
+                      </span>
+                      <span class="text-[10px] text-[#F4D4DC]/75">
+                        {catalogDresses().length} vestidos ·{' '}
+                        {catalogSource() === 'live' ? 'Site ao vivo' : 'Local'}
+                      </span>
+                    </div>
+
+                    <div class="mt-2 grid grid-cols-3 gap-1.5">
+                      <For
+                        each={[
+                          { id: 'demo' as TryOnProviderId, label: 'Demo (R$ 0)' },
+                          { id: 'gemini' as TryOnProviderId, label: 'Gemini' },
+                          { id: 'fashn' as TryOnProviderId, label: 'FASHN v1.6' },
+                        ]}
+                      >
+                        {(p) => (
+                          <button
+                            type="button"
+                            onClick={() => persistTryOnSettings(p.id)}
+                            class="min-h-[38px] rounded-xl border text-[11px] font-medium transition"
+                            classList={{
+                              'border-[#E6D4A7] bg-[#C9A961]/25 text-[#FBF7F4]':
+                                tryOnProvider() === p.id,
+                              'border-[#FBF7F4]/15 bg-[#1D0B0E]/60 text-[#FBF7F4]/70':
+                                tryOnProvider() !== p.id,
+                            }}
+                          >
+                            {p.label}
+                          </button>
+                        )}
+                      </For>
+                    </div>
+
+                    <Show when={tryOnProvider() === 'gemini'}>
+                      <div class="mt-2.5">
+                        <label class="block text-[10px] text-[#F4D4DC]/80">
+                          Gemini API Key (só nesta aba — nunca vai p/ GitHub)
+                        </label>
+                        <input
+                          type="password"
+                          value={geminiKey()}
+                          onInput={(e) =>
+                            persistTryOnSettings('gemini', e.currentTarget.value, fashnKey())
+                          }
+                          placeholder="AIza..."
+                          class="mt-1 w-full rounded-xl border border-[#C9A961]/35 bg-[#18090C] px-3 py-2 text-xs text-[#FBF7F4] outline-none focus:border-[#E6D4A7]"
+                        />
+                      </div>
+                    </Show>
+
+                    <Show when={tryOnProvider() === 'fashn'}>
+                      <div class="mt-2.5">
+                        <label class="block text-[10px] text-[#F4D4DC]/80">
+                          FASHN API Key (só nesta aba — em produção via Cloudflare)
+                        </label>
+                        <input
+                          type="password"
+                          value={fashnKey()}
+                          onInput={(e) =>
+                            persistTryOnSettings('fashn', geminiKey(), e.currentTarget.value)
+                          }
+                          placeholder="fa-..."
+                          class="mt-1 w-full rounded-xl border border-[#C9A961]/35 bg-[#18090C] px-3 py-2 text-xs text-[#FBF7F4] outline-none focus:border-[#E6D4A7]"
+                        />
+                      </div>
+                    </Show>
+                  </div>
                 </div>
               </div>
             </div>
@@ -1232,8 +1379,8 @@ export default function TotemApp() {
         </div>
       </div>
 
-      {/* Print-only Full-Bleed Portrait / 3-in-1 Keepsake */}
-      <Show when={activeImageUrl()}>
+      {/* Print-only Full-Bleed Portrait — ONLY REAL PHOTOS (never AI try-on results) */}
+      <Show when={stage() !== 'tryon' && activeImageUrl()}>
         <div class="print-only-photo">
           <img src={activeImageUrl()} alt="Lembrança Rosa Charmosa" />
         </div>

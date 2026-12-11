@@ -354,6 +354,46 @@
   animation: photo-reveal 620ms cubic-bezier(0.18, 0.92, 0.3, 1.04) forwards;
 }
 
+/* Phase 2 — Ateliê Digital waiting showcase animations */
+@keyframes slow-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.atelier-spin {
+  animation: slow-spin 12s linear infinite;
+}
+
+@keyframes ken-burns-soft {
+  0% {
+    transform: scale(1);
+  }
+  100% {
+    transform: scale(1.07);
+  }
+}
+
+.showcase-zoom {
+  animation: ken-burns-soft 4.6s ease-out forwards;
+}
+
+@keyframes indeterminate-bar {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(260%);
+  }
+}
+
+.atelier-bar {
+  animation: indeterminate-bar 2.2s ease-in-out infinite;
+}
+
 /* Clean print stylesheet — prints ONLY the framed photo */
 .print-only-photo {
   display: none;
